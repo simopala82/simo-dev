@@ -1,6 +1,6 @@
 ---
 name: debug
-description: Use on any bug, unexpected test failure, or unexplained behavior, before proposing fixes — root cause first, fix second.
+description: Use when a bug, failing test or unexplained behavior has no known cause yet, before proposing any fix, also inside simo-dev:task-intake's implement phase or after a fix that did not work. Triggers "debug this", "why does X fail", "perché non funziona", "non capisco perché". Root cause first, fix second.
 ---
 
 # Systematic Debugging
@@ -33,9 +33,9 @@ One stated hypothesis: "I think X is the root cause because Y." Test it with the
 
 ## Phase 4 — Fix
 
-1. Failing test first that reproduces the bug (`simo-dev:tdd`) — automated, or a one-off script if no framework.
+1. Failing test first that reproduces the bug — automated, or a one-off script if no framework. Watch it fail for the reason the bug gives.
 2. ONE fix addressing the root cause. No "while I'm here" changes.
-3. Verify with `simo-dev:verify-done`: test passes, nothing else broke, original symptom gone.
+3. Verify with a fresh run after the last edit, output read: the test passes, the full suite is green, the original symptom is gone.
 4. Fix didn't work → back to Phase 1 with the new information. **After 3 failed fixes STOP**: each fix revealing a new problem elsewhere means the architecture is wrong, not the hypothesis — discuss with the user before attempt 4.
 
 **Done when:** the reproducing test passes and the full suite is green. A found root cause is almost always durable knowledge — capture it inline (CONTEXT.md / ADR / reference file), don't batch.

@@ -1,8 +1,7 @@
-"""lib/mr_followup.py: simo-dev:mr-followup step 1 (detect), step 6's base guard + round-1 skip check
-(review-gate) and step 7 item 6's pre-push MR-state guard (push).
+"""lib/mr_followup.py: detect (task-intake phase 9) and the pre-push MR-state guard (push).
 
-Every case and stop of mr-followup SKILL.md step 1 at aa3afaf8 is ported here before the script
-existed, plus the round-1 skip block's executed tests that lived in test_review_marker.py. Each test
+Every case and stop of the retired mr-followup skill's step 1 at aa3afaf8 is ported here before the
+script existed. Each test
 builds real git repos in tmp_path (bare origin + clone) and runs the script as the skill does; glab/gh
 are stub binaries on PATH that log argv and cwd; a sibling script is stubbed only by copying lib/
 into tmp_path and replacing it.
@@ -13,16 +12,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-import time
 import uuid
 from pathlib import Path
 
 import pytest
 
 LIB = Path(__file__).resolve().parent.parent
-PLUGIN = LIB.parent
 SCRIPT = LIB / "mr_followup.py"
-DETECT = PLUGIN / "skills" / "mr-followup" / "lib" / "detect_remote.py"
 FORGES = {"gitlab": "git@gitlab.example.com:g/r.git", "github": "git@github.com:o/r.git"}
 GITLAB_URL = "https://gitlab.example.com/g/r/-/merge_requests/7"
 GITHUB_URL = "https://github.com/o/r/pull/7"
@@ -120,14 +116,13 @@ class Repo:
         write_exe(bindir / "gh", GH_STUB)
         self.log = tmp / "stub.log"
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("GIT_", "SIMO_DEV_", "DEV_FLOW_", "DETECT_REMOTE", "CLAUDE_", "REVIEW_MARKER"))}
+               if not k.startswith(("GIT_", "SIMO_DEV_", "DEV_FLOW_", "DETECT_REMOTE", "CLAUDE_"))}
         env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                    GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                    HOME=str(tmp / "home"), PATH=f"{bindir}:{os.environ['PATH']}",
                    STUB_LOG=str(self.log), STUB_DIR=str(self.stubs),
                    SIMO_DEV_TRACKER_CONFIG=str(tmp / "tracker.json"),
                    SIMO_DEV_TELEMETRY_DIR=str(tmp / "telemetry"),
-                   REVIEW_MARKER_STATE_FILE=str(tmp / "review-state"),
                    DEV_FLOW_NO_TRACKER="1", DETECT_REMOTE_URL=FORGES["gitlab"])
         self.env = env
         self.origin = tmp / "origin.git"
@@ -180,8 +175,6 @@ class Repo:
         root = self.tmp / "plugin"
         if not root.exists():
             shutil.copytree(LIB, root / "lib", ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache"))
-            (root / "skills" / "mr-followup" / "lib").mkdir(parents=True)
-            shutil.copy2(DETECT, root / "skills" / "mr-followup" / "lib" / "detect_remote.py")
         if body is None:
             (root / "lib" / name).unlink()
         else:
@@ -219,7 +212,7 @@ def no_dash_r(calls):
 
 # --- shared: --repo and branch ----------------------------------------------------------------
 
-SUBS = [("detect",), ("review-gate", "--base", "master"), ("push", "--forge", "gitlab", "--iteration", "2")]
+SUBS = [("detect",), ("push", "--forge", "gitlab", "--iteration", "2")]
 
 
 @pytest.mark.parametrize("sub", SUBS, ids=[s[0] for s in SUBS])
@@ -356,17 +349,6 @@ def test_gitlab_state_guard_unknown_rc_is_not_verified(repo):
     rc, out, _ = repo.run("detect")
     assert rc == 0 and out["open"] == "unknown"
     assert any("rc 9, reported 'weird'" in w for w in out["warning"])
-
-
-def test_view_only_skips_the_transition_and_the_stack_check(repo, tmp_path):
-    repo.use_key()
-    tlog = repo.transition_stub()
-    slog = tmp_path / "stack.log"
-    repo.stub_lib("stack_record.py", py_stub(0, log=slog))
-    rc, out, _ = repo.run("detect", "--view-only")
-    assert rc == 0 and out["open"] == "yes" and out["iid"] == "7"
-    assert "transition" not in out and "stack" not in out
-    assert not tlog.exists() and not slog.exists()
 
 
 def test_gitlab_view_failure_reuses_a_not_open_verdict(repo):
@@ -565,133 +547,6 @@ def test_stack_record_refresh_failure_only_warns(repo, tmp_path):
     rc, out, _ = repo.run("detect")
     assert rc == 0 and out["stack"] == "ok"
     assert any("stack_record.py record failed (rc 5)" in w for w in out["warning"])
-
-
-# --- review-gate: local base ahead ------------------------------------------------------------
-
-def test_review_gate_without_a_local_base_branch_is_safe(repo):
-    """The case check_local_base_ahead.py turned into a STOP (rc 2: `merge-base` on a missing ref)."""
-    repo.wgit("branch", "-D", "master")
-    rc, out, _ = repo.run("review-gate", "--base", "master")
-    assert rc == 0, out
-    assert out["local_review"] == "dispatch"
-
-
-def test_review_gate_local_base_ahead_in_the_ancestry_stops(repo):
-    repo.wgit("switch", "-q", "master")
-    repo.commit("c.txt", "c\n", "local only")
-    repo.wgit("switch", "-q", repo.branch)
-    repo.wgit("rebase", "-q", "master")
-    rc, out, _ = repo.run("review-gate", "--base", "master")
-    assert rc == 1
-    assert out["STOP"].startswith("local base ahead: local 'master' is ahead of origin/master")
-    assert len(out["ahead"]) == 1 and out["ahead"][0].endswith("local only")
-    assert "local_review" not in out
-
-
-def test_review_gate_local_base_ahead_outside_the_ancestry_is_safe(repo):
-    repo.wgit("switch", "-q", "master")
-    repo.commit("c.txt", "c\n", "local only")
-    repo.wgit("switch", "-q", repo.branch)
-    rc, out, _ = repo.run("review-gate", "--base", "master")
-    assert rc == 0 and out["ahead"] == []
-
-
-def test_review_gate_fetches_the_base_first(repo):
-    repo.commit("d.txt", "d\n", "remote advance", cwd=repo.seed)
-    repo.git("push", "-q", "origin", "master", cwd=repo.seed)
-    rc, _, _ = repo.run("review-gate", "--base", "master")
-    assert rc == 0
-    assert repo.wgit("rev-parse", "origin/master") == repo.git("-C", str(repo.seed), "rev-parse", "HEAD")
-
-
-def test_review_gate_fetch_failure_only_warns(repo):
-    repo.wgit("remote", "set-url", "origin", str(repo.tmp / "missing.git"))
-    rc, out, _ = repo.run("review-gate", "--base", "master")
-    assert rc == 0 and any("git fetch origin master failed" in w for w in out["warning"])
-
-
-# --- review-gate: round-1 skip (ported from test_review_marker.py) ---------------------------
-
-@pytest.fixture
-def pushed(repo):
-    """The branch two commits past origin/master: one edit to a path zsh would split, one deletion.
-    Every file's mtime is in the past, so a record taken now covers them all."""
-    repo.commit("two words.txt", "base\n", "base two")
-    repo.commit("gone.txt", "base\n", "base gone")
-    repo.wgit("push", "-q", "origin", f"HEAD:master")
-    repo.wgit("fetch", "-q", "origin")
-    repo.wgit("branch", "-f", "master", "origin/master")
-    (repo.work / "two words.txt").write_text("changed\n")
-    repo.wgit("rm", "-q", "gone.txt")
-    repo.wgit("commit", "-qam", "work")
-    past = time.time() - 100
-    os.utime(repo.work / "two words.txt", (past, past))
-    return repo
-
-
-def record(repo, session="s"):
-    subprocess.run([sys.executable, str(LIB / "review_marker.py"), "record", "--repo", str(repo.work),
-                    "--session", session], env=repo.env, check=True, capture_output=True)
-
-
-def gate(repo, session="s"):
-    return repo.run("review-gate", "--base", "master", "--round1", "--session", session)
-
-
-def test_round1_skips_when_review_loop_covered_the_diff(pushed):
-    record(pushed)
-    rc, out, _ = gate(pushed)
-    assert rc == 0 and out["local_review"] == "skip (covered by review-loop)", out
-
-
-def test_round1_dispatches_when_a_file_changed_after_the_review(pushed):
-    record(pushed)
-    later = time.time() + 100
-    os.utime(pushed.work / "two words.txt", (later, later))
-    rc, out, _ = gate(pushed)
-    assert any("two words.txt changed after the last review" in n for n in out["note"])
-    assert rc == 0 and out["local_review"] == "dispatch (review_marker rc=1)"
-
-
-def test_round1_dispatches_from_another_session(pushed):
-    record(pushed, session="review-loop-session")
-    rc, out, _ = gate(pushed, session="other")
-    assert out["local_review"] == "dispatch (review_marker rc=1)"
-
-
-def test_round1_dispatches_without_a_session_id(pushed):
-    record(pushed)
-    rc, out, _ = gate(pushed, session="")
-    assert out["local_review"] == "dispatch (review_marker rc=1)"
-
-
-def test_round1_dispatches_on_a_deletion_only_diff(pushed):
-    """Nothing left to compare must not read as covered: check() returns 0 on an empty list."""
-    pushed.wgit("push", "-q", "origin", "HEAD:master")
-    pushed.wgit("fetch", "-q", "origin")
-    pushed.wgit("branch", "-f", "master", "origin/master")
-    pushed.wgit("rm", "-q", "two words.txt")
-    pushed.wgit("commit", "-qm", "drop")
-    record(pushed)
-    rc, out, _ = gate(pushed)
-    assert out["local_review"] == "dispatch (no file left to check)"
-
-
-def test_round1_dispatches_when_the_listing_fails(pushed):
-    """An unknown base ref: git fails, and an empty list must not reach check()."""
-    record(pushed)
-    pushed.wgit("remote", "set-url", "origin", str(pushed.tmp / "missing.git"))
-    pushed.wgit("update-ref", "-d", "refs/remotes/origin/master")
-    pushed.wgit("branch", "-D", "master")
-    rc, out, _ = gate(pushed)
-    assert out["local_review"].startswith("dispatch (listing failed rc=")
-
-
-def test_review_gate_without_round1_always_dispatches(pushed):
-    record(pushed)
-    rc, out, _ = pushed.run("review-gate", "--base", "master")
-    assert rc == 0 and out["local_review"] == "dispatch"
 
 
 # --- push: pre-push MR-state guard ------------------------------------------------------------

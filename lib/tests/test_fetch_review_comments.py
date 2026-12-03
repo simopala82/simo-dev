@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-FETCHERS = Path(__file__).parent.parent.parent / "skills" / "mr-followup" / "lib"
+FETCHERS = Path(__file__).parent.parent
 SENTINEL = "No open review comments found."
 
 
@@ -323,12 +323,12 @@ def test_github_partial_output_still_carries_the_marker(monkeypatch, capsys):
 
 
 def test_marker_wording_matches_the_skill_body():
-    """SKILL.md step 5 quotes this prefix so an operator can match stdout."""
+    """task-intake phase 9 matches `UNAVAILABLE` in stdout, so the marker must carry it."""
     assert gl.UNAVAILABLE == gh.UNAVAILABLE
     assert gl.UNAVAILABLE.startswith("REVIEW COMMENTS UNAVAILABLE")
     assert gl.RC_UNVERIFIABLE == gh.RC_UNVERIFIABLE == 2
-    skill = (FETCHERS.parent / "SKILL.md").read_text()
-    assert "REVIEW COMMENTS UNAVAILABLE" in skill
+    skill = (FETCHERS.parent / "skills" / "task-intake" / "SKILL.md").read_text(encoding="utf-8")
+    assert "`UNAVAILABLE`" in skill
 
 
 def test_marker_survives_an_ascii_stdout():

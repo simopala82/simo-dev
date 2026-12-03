@@ -16,7 +16,7 @@ def _git(repo, *args):
 def _write(repo, rel, text="x"):
     path = repo / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
 
 
 def _commit(repo, rel, text="x"):
@@ -81,7 +81,7 @@ def test_feature_branch_with_code_is_review_loop(work, committed):
     _git(work, "switch", "-qc", "feat/x")
     (_commit if committed else _write)(work, "src/new.py")
     rc, out, _ = _run(work)
-    assert out["entry"] == "review-loop"
+    assert out["entry"] == "review"
     assert (out["ahead"], out["dirty"]) == ((1, 0) if committed else (0, 1))
 
 
@@ -91,7 +91,7 @@ def test_plan_only_is_plan_execute(work, committed):
     (_commit if committed else _write)(work, "docs/plans/2026-01-01-x.md")
     _write(work, "docs/specs/x-design.md")
     rc, out, _ = _run(work)
-    assert out["entry"] == "plan-execute" and out["plans"] == ["docs/plans/2026-01-01-x.md"]
+    assert out["entry"] == "implement" and out["plans"] == ["docs/plans/2026-01-01-x.md"]
 
 
 def test_plan_plus_code_is_review_loop_naming_the_plan(work):
@@ -99,14 +99,14 @@ def test_plan_plus_code_is_review_loop_naming_the_plan(work):
     _commit(work, "docs/plans/2026-01-01-x.md")
     _write(work, "src/new.py")
     rc, out, _ = _run(work)
-    assert out["entry"] == "review-loop" and out["plans"] == ["docs/plans/2026-01-01-x.md"]
+    assert out["entry"] == "review" and out["plans"] == ["docs/plans/2026-01-01-x.md"]
 
 
 def test_editing_an_existing_plan_is_not_a_new_plan(work):
     _git(work, "switch", "-qc", "feat/x")
     _write(work, "docs/plans/old-plan.md", "edited")
     rc, out, _ = _run(work)
-    assert out["plans"] == [] and out["entry"] == "review-loop"
+    assert out["plans"] == [] and out["entry"] == "review"
 
 
 def test_open_mr_pushed_and_clean_is_mr_followup(work):
@@ -114,7 +114,7 @@ def test_open_mr_pushed_and_clean_is_mr_followup(work):
     _commit(work, "src/new.py")
     _git(work, "push", "-q", "origin", "feat/x")
     rc, out, _ = _run(work, "--mr-rc", "0")
-    assert out["entry"] == "mr-followup" and out["mr"] == "open" and out["unpushed"] == 0
+    assert out["entry"] == "follow-up" and out["mr"] == "open" and out["unpushed"] == 0
 
 
 @pytest.mark.parametrize("extra", ["dirty", "unpushed"])
@@ -124,7 +124,7 @@ def test_open_mr_with_local_work_is_review_loop(work, extra):
     _git(work, "push", "-q", "origin", "feat/x")
     (_write if extra == "dirty" else _commit)(work, "src/more.py")
     rc, out, _ = _run(work, "--mr-rc", "0")
-    assert out["entry"] == "review-loop" and out["mr"] == "open"
+    assert out["entry"] == "review" and out["mr"] == "open"
 
 
 def test_merged_mr_stops(work):
@@ -138,28 +138,28 @@ def test_unverifiable_mr_counts_as_none_with_a_warning(work):
     _git(work, "switch", "-qc", "feat/x")
     _write(work, "src/new.py")
     rc, out, _ = _run(work, "--mr-rc", "2")
-    assert out["entry"] == "review-loop" and out["mr"] == "unknown" and out["warnings"]
+    assert out["entry"] == "review" and out["mr"] == "unknown" and out["warnings"]
 
 
 def test_negative_mr_rc_is_not_checked(work):
     _git(work, "switch", "-qc", "feat/x")
     _write(work, "src/new.py")
     rc, out, _ = _run(work, "--mr-rc", "-1")
-    assert out["mr"] == "not-checked" and out["warnings"] == [] and out["entry"] == "review-loop"
+    assert out["mr"] == "not-checked" and out["warnings"] == [] and out["entry"] == "review"
 
 
 def test_detached_head_ignores_the_mr(work):
     _git(work, "switch", "-q", "--detach")
     _write(work, "src/new.py")
     rc, out, _ = _run(work, "--mr-rc", "0")
-    assert out["branch"] == "" and out["mr"] == "not-checked" and out["entry"] == "review-loop"
+    assert out["branch"] == "" and out["mr"] == "not-checked" and out["entry"] == "review"
 
 
 def test_rename_counts_once(work):
     _git(work, "switch", "-qc", "feat/x")
     _git(work, "mv", "src/app.py", "src/renamed.py")
     rc, out, _ = _run(work)
-    assert out["dirty"] == 1 and out["entry"] == "review-loop"
+    assert out["dirty"] == 1 and out["entry"] == "review"
 
 
 def test_explicit_base(work):
@@ -168,7 +168,7 @@ def test_explicit_base(work):
     _git(work, "push", "-q", "origin", "parent")
     _git(work, "switch", "-qc", "child")
     assert _run(work, "--base", "parent")[1]["entry"] == "intake"
-    assert _run(work)[1]["entry"] == "review-loop"
+    assert _run(work)[1]["entry"] == "review"
 
 
 def test_unresolvable_base_is_rc_2(work):
@@ -208,7 +208,7 @@ def test_no_mr_is_absent(work):
     _git(work, "switch", "-qc", "feat/x")
     _write(work, "src/new.py")
     rc, out, _ = _run(work, "--mr-rc", "3")
-    assert out["mr"] == "absent" and out["warnings"] == [] and out["entry"] == "review-loop"
+    assert out["mr"] == "absent" and out["warnings"] == [] and out["entry"] == "review"
 
 
 def test_failed_fetch_is_a_warning(work, tmp_path):
@@ -216,7 +216,7 @@ def test_failed_fetch_is_a_warning(work, tmp_path):
     _write(work, "src/new.py")
     _git(work, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
     rc, out, _ = _run(work)
-    assert rc == 0 and out["entry"] == "review-loop" and any("fetch" in w for w in out["warnings"])
+    assert rc == 0 and out["entry"] == "review" and any("fetch" in w for w in out["warnings"])
 
 
 def test_worktree_side_rename_keeps_both_paths(work):
@@ -224,22 +224,22 @@ def test_worktree_side_rename_keeps_both_paths(work):
     (work / "src" / "app.py").rename(work / "src" / "moved.py")
     _git(work, "add", "-N", "src/moved.py")
     rc, out, _ = _run(work)
-    assert out["dirty"] == 1 and out["entry"] == "review-loop"
+    assert out["dirty"] == 1 and out["entry"] == "review"
 
 
 def test_moving_code_into_a_plan_is_not_plan_only(work):
     _git(work, "switch", "-qc", "feat/x")
     _git(work, "mv", "src/app.py", "docs/plans/2026-01-01-x.md")
-    assert _run(work)[1]["entry"] == "review-loop"
+    assert _run(work)[1]["entry"] == "review"
     _git(work, "commit", "-qm", "move")
-    assert _run(work)[1]["entry"] == "review-loop"
+    assert _run(work)[1]["entry"] == "review"
 
 
 def test_non_ascii_plan_name(work):
     _git(work, "switch", "-qc", "feat/x")
     _commit(work, "docs/plans/2026-01-01-caffè.md")
     rc, out, _ = _run(work)
-    assert out["entry"] == "plan-execute" and out["plans"] == ["docs/plans/2026-01-01-caffè.md"]
+    assert out["entry"] == "implement" and out["plans"] == ["docs/plans/2026-01-01-caffè.md"]
 
 
 def test_plan_deleted_on_disk_is_not_offered(work):
@@ -287,3 +287,91 @@ def test_status_does_not_rewrite_the_index(work):
     _run(work, "--no-fetch")
     assert index.stat().st_mtime_ns == before
     assert not (work / ".git" / "index.lock").exists() and os.path.exists(index)
+
+
+HALF_DONE = """# Plan
+
+**Task:** 20260101T0900-1a2b3c4d
+
+### Task 1: Writer
+
+```markdown
+- [ ] an example checklist inside a fence
+```
+
+- [x] Failing test: it fails
+- [ ] Writer — dropped: not needed
+- [ ] Wire the button: `pytest tests` passes
+- [ ] Docs
+"""
+
+
+def test_half_ticked_plan_plus_code_is_plan_execute_at_the_first_unticked_step(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "docs/plans/2026-01-01-x.md", HALF_DONE)
+    _commit(work, "src/new.py")
+    rc, out, _ = _run(work)
+    assert out["entry"] == "implement" and "2 unticked" in out["reason"]
+    assert out["unticked"] == 2 and out["next_step"] == "Wire the button: `pytest tests` passes"
+
+
+def test_ticks_are_read_from_disk_not_from_the_commit(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "docs/plans/2026-01-01-x.md", HALF_DONE)
+    _commit(work, "src/new.py")
+    _write(work, "docs/plans/2026-01-01-x.md", HALF_DONE.replace("- [ ]", "- [x]"))
+    rc, out, _ = _run(work)
+    assert out["entry"] == "review" and out["unticked"] == 0 and out["next_step"] is None
+
+
+def test_only_the_last_plan_counts(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "docs/plans/2026-01-01-a.md", HALF_DONE)
+    _commit(work, "docs/plans/2026-02-01-b.md", "**Task:** 20260101T0900-1a2b3c4d\n\n- [x] done\n")
+    _commit(work, "src/new.py")
+    rc, out, _ = _run(work)
+    assert out["entry"] == "review" and out["unticked"] == 0
+
+
+def test_open_mr_with_a_half_ticked_plan_is_plan_execute(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "docs/plans/2026-01-01-x.md", HALF_DONE)
+    _commit(work, "src/new.py")
+    _git(work, "push", "-q", "origin", "feat/x")
+    rc, out, _ = _run(work, "--mr-rc", "0")
+    assert out["entry"] == "implement" and out["mr"] == "open"
+
+
+def test_no_plan_has_null_tick_keys(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "src/new.py")
+    rc, out, _ = _run(work)
+    assert out["unticked"] is None and out["next_step"] is None
+
+
+def test_a_full_flow_plan_is_never_read_for_ticks(work):
+    _git(work, "switch", "-qc", "feat/x")
+    _commit(work, "docs/plans/2026-01-01-x.md", HALF_DONE.replace("**Task:** 20260101T0900-1a2b3c4d\n", ""))
+    _commit(work, "src/new.py")
+    _git(work, "push", "-q", "origin", "feat/x")
+    rc, out, _ = _run(work, "--mr-rc", "0")
+    assert out["entry"] == "follow-up" and out["unticked"] is None and out["next_step"] is None
+
+
+def test_a_task_line_inside_a_fence_or_without_an_id_is_not_a_lite_plan(work):
+    _git(work, "switch", "-qc", "feat/x")
+    plan = HALF_DONE.replace("**Task:** 20260101T0900-1a2b3c4d\n", "**Task:** none\n\n~~~\n**Task:** 20260101T0900-1a2b3c4d\n~~~\n")
+    _commit(work, "docs/plans/2026-01-01-x.md", plan)
+    _commit(work, "src/new.py")
+    _git(work, "push", "-q", "origin", "feat/x")
+    rc, out, _ = _run(work, "--mr-rc", "0")
+    assert out["entry"] == "follow-up" and out["unticked"] is None
+
+
+def test_a_fence_closes_only_on_its_own_marker(work):
+    _git(work, "switch", "-qc", "feat/x")
+    plan = HALF_DONE.replace("```markdown\n", "```markdown\n~~~\n")
+    _commit(work, "docs/plans/2026-01-01-x.md", plan)
+    _commit(work, "src/new.py")
+    rc, out, _ = _run(work)
+    assert out["entry"] == "implement" and out["unticked"] == 2

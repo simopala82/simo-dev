@@ -4,9 +4,8 @@
 # ///
 """Write one ticket's draft Requirements / Acceptance Criteria block, if configured.
 
-Single call site for both simo-dev:task-intake places that write requirements
-back to a ticket: step 4.5 (ticket mode, key known immediately after step 4's
-gate) and step 5.5 (prompt mode, key resolved only once step 5 concludes).
+Single call site for task-intake's writes of requirements back to a
+ticket: phase 3 on go (also for a pre-existing sub-task lib/split.md picks).
 Routes through tracker_config.py's requirements_review_cmd field, so writing
 is a silent no-op wherever requirements_review_cmd is unconfigured for the
 ticket's prefix -- the same no-op-if-unconfigured contract every other

@@ -4,9 +4,8 @@
 # ///
 """Print the plan-gate summary of a plan file, so the orchestrating session never reads the plan.
 
-simo-dev:task-intake step 7.5 builds its Plan summary from this output: the plan itself is written and
-fixed by the plan-writer subagent, and reading it here would put the whole plan back into the session
-that review-loop, commit and mr-followup re-read on every call.
+task-intake's plan-file gate (lib/plan-file.md) shows this output, so the gate never pastes the
+whole plan into the session.
 
 Usage:
     plan_summary.py <plan-file>

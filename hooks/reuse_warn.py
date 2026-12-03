@@ -23,7 +23,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import flow_telemetry  # noqa: E402
-import gate_reminder  # noqa: E402
 import transcript_usage  # noqa: E402
 
 IDLE_S = 3600
@@ -37,6 +36,12 @@ def _plugin_enabled() -> bool:
         return data.get("enabledPlugins", {}).get("simo-dev@simo-local") is not False
     except (OSError, json.JSONDecodeError, AttributeError, UnicodeError):
         return True
+
+
+def rewrite_cost(call: dict) -> float:
+    """USD to write the last call's whole prompt to the 1h cache, at its model's list price."""
+    rec = {"usage": {"cache_creation_input_tokens": call["prompt"]}, "cache_1h": call["prompt"], "model": call["model"]}
+    return transcript_usage.cost(rec)["cache_creation_input_tokens"]
 
 
 def last_call(path: str) -> dict | None:
@@ -77,7 +82,7 @@ def warning(session: str, transcript: str, now: datetime) -> str:
     marker.write_text(now.isoformat() + "\n", encoding="utf-8")
     idle = int((now - call["ts"]).total_seconds() // 60)
     return (f"simo-dev: this session's task has ended and it sat idle {idle} min, so this prompt rewrites its "
-            f"{call['prompt'] // 1000}k context (~${gate_reminder.rewrite_cost(call):.2f}). "
+            f"{call['prompt'] // 1000}k context (~${rewrite_cost(call):.2f}). "
             "New work is cheaper in a new session.")
 
 

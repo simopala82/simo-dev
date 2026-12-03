@@ -2,11 +2,13 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""Tell simo-dev:task-intake where an existing piece of work re-enters the flow.
+"""Tell simo-dev:task-intake where an existing piece of work re-enters the flow (lib/resume.md maps
+each entry to a phase; the entry names are the phases they re-enter).
 
     resume_point.py --repo PATH [--base BRANCH] [--mr-rc RC] [--no-fetch]
 
-Reads the checkout at PATH and prints one JSON object. `entry` is the first rule that matches:
+Reads the checkout at PATH and prints one JSON object. `entry` is the first rule that matches,
+in this order:
 
     stop          a protected branch (master/main/develop or the base) carries tracked changes
                   or local commits (not on origin/<branch>, else ahead of origin/<base>), or the
@@ -15,11 +17,15 @@ Reads the checkout at PATH and prints one JSON object. `entry` is the first rule
     intake        nothing to resume: a protected branch with only untracked files or nothing,
                   a merged or closed MR/PR with only untracked files or nothing local, or a
                   branch with no uncommitted change and no commit ahead of origin/<base>
-    mr-followup   the branch's MR/PR is open and nothing is uncommitted or unpushed (`plans` still
+    implement     the last plan the branch adds is a task-intake plan (a `**Task:**` header
+                  line holding a task ID, outside fenced blocks: full-flow plans carry none and are
+                  never ticked) and still has unticked steps (`- [ ] ` outside fences, a step ending in `— dropped: <why>`
+                  excepted), whatever else changed and whatever the MR/PR state (open or none)
+    follow-up     the branch's MR/PR is open and nothing is uncommitted or unpushed (`plans` still
                   lists a plan the branch adds: an MR/PR opened before the plan ran)
-    review-loop   the branch's MR/PR is open with new local work, or there is work and it is
+    review        the branch's MR/PR is open with new local work, or there is work and it is
                   not only intake artifacts
-    plan-execute  the branch adds a plan under docs/plans/ and changes nothing but intake
+    implement     the branch adds a plan under docs/plans/ and changes nothing but intake
                   artifacts (CONTEXT.md, docs/adr, docs/specs, docs/plans)
 
 Changes = uncommitted paths (untracked included, both sides of a rename) plus the paths of
@@ -34,7 +40,9 @@ fetch is a warning.
 
 Other keys: reason, branch ("" when detached), base, protected, dirty (count), ahead (count),
 unpushed (count of commits not on origin/<branch>, null when that ref does not exist), plans
-(paths the branch adds under docs/plans/ that still exist on disk), mr (open|terminal|absent|unknown|not-checked),
+(paths the branch adds under docs/plans/ that still exist on disk, by name: the last is the plan), unticked
+(unticked steps of that last plan, read from disk so ticks not yet committed count; null with no
+plan or a plan with no `**Task:** <task id>` line outside fenced blocks), next_step (the first of them, null when none), mr (open|terminal|absent|unknown|not-checked),
 warnings.
 
 Exit codes: 0 printed; 2 not a git checkout, or origin/<base> does not resolve (stderr names it).
@@ -43,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -51,6 +60,10 @@ PROTECTED = frozenset({"master", "main", "develop"})
 INTAKE_ARTIFACTS = ("CONTEXT.md", "docs/adr/", "docs/specs/", "docs/plans/")
 PLAN_DIR = "docs/plans/"
 MR_STATES = {0: "open", 1: "terminal", 2: "unknown", 3: "absent"}
+UNTICKED = re.compile(r"^\s*[-*] \[ \] (.*?)\s*$")
+LITE_PLAN = re.compile(r"^\*\*Task:\*\* [0-9]{8}T[0-9]{4}-[A-Za-z0-9]{1,8}\s*$")  # flow_state.TASK_ID_RE's shape
+FENCES = ("```", "~~~")
+DROPPED = "— dropped:"
 
 
 def git(repo: str, *args: str) -> tuple[int, str]:
@@ -95,6 +108,24 @@ def is_artifact(path: str) -> bool:
     return any(path == a or (a.endswith("/") and path.startswith(a)) for a in INTAKE_ARTIFACTS)
 
 
+def open_steps(path: Path) -> list[str] | None:
+    """Unticked steps of a task-intake plan, outside fenced blocks; None for any other plan."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    steps, fence, lite = [], "", False
+    for line in text.splitlines():  # a fence closes only on the marker that opened it
+        marker = next((f for f in FENCES if line.lstrip().startswith(f)), "")
+        if marker and (not fence or marker == fence):
+            fence = "" if fence else marker
+        elif not fence:
+            lite = lite or bool(LITE_PLAN.match(line))
+            if (m := UNTICKED.match(line)) and DROPPED not in m.group(1):
+                steps.append(m.group(1))
+    return steps if lite else None
+
+
 def inspect(repo: str, base: str | None, mr_rc: int | None, fetch: bool) -> tuple[int, dict]:
     if git(repo, "rev-parse", "--git-dir")[0] != 0:
         return 2, {"error": f"{repo} is not a git checkout"}
@@ -122,6 +153,7 @@ def inspect(repo: str, base: str | None, mr_rc: int | None, fetch: bool) -> tupl
     plans = sorted({p for p in added_committed + dirty_plans
                     if p.endswith(".md") and (Path(repo) / p).is_file()})
     changed = set(dirty_paths) | set(committed)
+    steps = open_steps(Path(repo) / plans[-1]) if plans else None
 
     unpushed = None
     if branch and resolves(repo, f"refs/remotes/origin/{branch}"):
@@ -138,26 +170,29 @@ def inspect(repo: str, base: str | None, mr_rc: int | None, fetch: bool) -> tupl
     def result(entry: str, reason: str) -> tuple[int, dict]:
         return 0, {"entry": entry, "reason": reason, "branch": branch, "base": base,
                    "protected": protected, "dirty": len(entries), "ahead": ahead,
-                   "unpushed": unpushed, "plans": plans, "mr": mr, "warnings": warnings}
+                   "unpushed": unpushed, "plans": plans, "unticked": None if steps is None else len(steps),
+                   "next_step": steps[0] if steps else None, "mr": mr, "warnings": warnings}
 
     if protected:
         local_commits = unpushed if unpushed is not None else ahead
         if tracked_dirty or local_commits:
             return result("stop", f"protected branch {branch} carries changes: create a feature branch first")
         return result("intake", f"protected branch {branch}, nothing to resume")
-    if mr == "open":
-        if entries or unpushed is None or unpushed > 0:
-            return result("review-loop", "open MR/PR with new local work")
-        return result("mr-followup", "open MR/PR, nothing uncommitted or unpushed")
     if mr == "terminal":
         if tracked_dirty or (unpushed or 0) > 0:
             return result("stop", f"the MR/PR of {branch} is merged or closed: start new work from a fresh branch")
         return result("intake", f"the MR/PR of {branch} is merged or closed, no tracked change or unpushed commit on it")
+    if steps:
+        return result("implement", f"plan {plans[-1]} has {len(steps)} unticked steps")
+    if mr == "open":
+        if entries or unpushed is None or unpushed > 0:
+            return result("review", "open MR/PR with new local work")
+        return result("follow-up", "open MR/PR, nothing uncommitted or unpushed")
     if not changed:
         return result("intake", "no uncommitted change and no commit ahead of the base")
     if plans and all(is_artifact(p) for p in changed):
-        return result("plan-execute", "the branch adds a plan and nothing but intake artifacts")
-    return result("review-loop", "work on the branch, no MR/PR yet")
+        return result("implement", "the branch adds a plan and nothing but intake artifacts")
+    return result("review", "work on the branch, no MR/PR yet")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-r"""simo-dev:commit step 7 (MR body) and step 9 (MR creation), decided from repo and forge state.
+r"""MR body and MR creation (simo-dev:task-intake phase 8), decided from repo and forge state.
 
   mr_create.py prepare    --repo W [--target T] [--draft 1|0|""]
   mr_create.py body       --repo W
@@ -23,8 +23,7 @@ STOPs before git or the forge is asked. An unsubstituted `W="<...>"` used to col
 to `/tmp/claude_mr_._`, where files left by an earlier such run let the title/target checks pass.
 
 Scratch dir (mrtmp): `/tmp/claude_mr_<repo>_<branch, / as ->`, <repo> = basename(dirname(`git
-rev-parse --path-format=absolute --git-common-dir`)): byte-identical to the shell form mr-followup,
-mr-review and commit lib/verification-notes.md derive, so they read the same files. Keyed by
+rev-parse --path-format=absolute --git-common-dir`)). Keyed by
 repo+branch so concurrent sessions do not clobber each other (incident 2026-06-10); a worktree dir
 name is not a repo name (twin worktrees collided, 2026-09-24). Files: mr_ctx.json, mr_diff.txt,
 mr_draft, mr_request.json, mr_pres.json, mr_body.md. The path is printed unresolved (`/tmp/...`).
@@ -39,16 +38,15 @@ prepare
   4. build_mr_ctx.py > mr_ctx.json. Target order: --target, else a stacked parent, else origin/HEAD.
      Its `note:` stderr lines become `note:` lines; rc 2 (--target not on origin) / rc 3 (two stacked
      parents at the same distance) -> `STOP: target: <its STOP>`; other rc -> STOP. Empty target (no
-     --target, no stacked parent, no origin/HEAD) -> STOP here: before this script the prose only
-     stopped at step 9, after stack_record had run with an empty target and the diff had failed.
-  5. `target:`, `target_source:`; stack_record.py record (stores the parent for mr-followup step 1;
+     --target, no stacked parent, no origin/HEAD) -> STOP here: before this script the retired
+     commit skill only stopped at the create, after stack_record had run with an empty target and
+     the diff had failed.
+  5. `target:`, `target_source:`; stack_record.py record (stores the parent for mr_followup.py detect;
      failure -> `warning:`, continue).
   6. Local base ahead: local refs/heads/<T> is an ancestor of HEAD and origin/<T>..<T> is non-empty
      -> `ahead:` lines + STOP, no bypass: those commits would show up in the MR diff as unrelated
      changes. No local <T> -> safe (nothing local to be ahead). `merge-base --is-ancestor` rc 1 ->
-     safe; any other rc is a git failure -> STOP, never safe (the same contract as
-     check_local_base_ahead.py, which mr-review's branch-vs-default mode runs). Runs
-     before the diff: build_mr_ctx.py's own merge-base range carries the same leak with no
+     safe; any other rc is a git failure -> STOP, never safe. Runs before the diff: build_mr_ctx.py's own merge-base range carries the same leak with no
      `...HEAD` to grep for (.claude/rules/local-plugins.md, ninth case).
   7. mr_diff.txt = `git diff origin/<T>...HEAD` (three-dot: merge-base diff, matches the forge view).
   8. mr_draft: --draft 1/0 wins (skips the plan check); else check_mr_draft.py reads the
@@ -70,9 +68,9 @@ body
   assemble rc != 0) -> the minimal body: mr_pres.json = {"title": <HEAD subject>}, mr_body.md =
   commit log + file stat from mr_ctx.json, one `warning:`. The assemble rc was unchecked in the
   prose: normalize checks key presence only, so a `why_it_matters` that is not a list crashed
-  assemble and the MR shipped an empty description at rc 0. Then also_fixed_ledger.py section and
-  the prefix's pr_body_ticket_line (tracker_config.py ticket-line) are appended; failures ->
-  `warning: LEDGER_FAILED …` / `warning: TICKET_LINE_FAILED …`, continue; re-running body rebuilds
+  assemble and the MR shipped an empty description at rc 0. Then the prefix's pr_body_ticket_line
+  (tracker_config.py ticket-line) is appended; failure -> `warning: TICKET_LINE_FAILED …`,
+  continue; re-running body rebuilds
   mr_body.md from scratch. A presentation that assembles but carries no title (schemas/mr_presentation.json
   lists `title` outside `required`) gets the HEAD subject written into mr_pres.json's `title` and one
   `warning:`; the assembled body is kept. Before this script create then stopped on an empty title
@@ -91,10 +89,8 @@ create
     from another repo's cwd -R turns a same-project MR into a cross-project one: 422 `Source project
     is not a fork of the target project` means wrong repo, not permissions or a missing fork. The
     source-side overrides (-H/--head, GITLAB_HEAD_REPO) want a slug this script never derives, and
-    a bare owner/repo pins the path but not the host. commit step 6 keeps its own `cd` for the same
-    reason.
-  GitLab assignee: `glab api user`, up to 3 tries (the transient forge error commit step 5
-  documents), STOP after; resolved before the create: inside the create's own command substitution
+    a bare owner/repo pins the path but not the host.
+  GitLab assignee: `glab api user`, up to 3 tries (a transient forge error), STOP after; resolved before the create: inside the create's own command substitution
   a failed lookup became `--assignee ""` and glab created the MR unassigned at rc 0 (observed
   2026-09-30, `net/http: TLS handshake timeout`). GitHub: `--assignee @me`, resolved inside gh
   (derived, not measured). Title and target are always passed: glab rejects a blank title (`title
@@ -103,16 +99,15 @@ create
   gh-merge-base or the default branch (gh pr create --help; that `--base ""` behaves alike is
   derived, not measured). --draft only when mr_draft is exactly `1`.
   Create rc != 0 or not runnable -> rc 4: an MR may exist anyway ("already exists" after a transient
-  step-6 miss, or a create whose response was lost): never retry the create, re-run step 6.
+  miss of the MR lookup, or a create whose response was lost): never retry the create, check with
+  `mr_followup.py detect` (task-intake phase 9).
   Verify: the view of <branch> must name it as its source branch (GitLab source_branch, GitHub
   headRefName); with mr_draft 1 it must be a Draft (GitLab draft, falling back to
   work_in_progress; GitHub isDraft), else one mark-Draft attempt (`glab mr update <branch> --draft`
   / `gh pr ready <branch> --undo`) and one re-view; failure -> rc 5. The target is not verified, so
   an MR against the wrong target would pass: hence the explicit flag above.
-  Then `forge:`, `url:` (GitLab web_url / GitHub url, the field verification-notes.md uses) and,
-  best-effort (failure -> `warning:`, rc stays 0): flow_telemetry.py event gate=mr_created
-  answer=created, also_fixed_ledger.py clear (the MR body carries the Also-fixed section now; never
-  on the --no-mr path, which never reaches step 9), the CodeReview transition.
+  Then `forge:`, `url:` (GitLab web_url / GitHub url) and, best-effort (failure -> `warning:`, rc
+  stays 0): flow_telemetry.py event gate=mr_created answer=created, the CodeReview transition.
 
 transition
   tracker_config.py run <PREFIX> transition_cmd <KEY> CodeReview --leaf-only --sync-parent
@@ -121,11 +116,11 @@ transition
   best-effort: any non-zero (a --leaf-only refusal on an umbrella, a --sync-parent exit 7 when the
   parent has every sub-task at/past Done) -> `warning:`, rc 0. `tracker_config.py run` also exits 0
   when transition_cmd is unconfigured, so `transition: <KEY> -> CodeReview` means "ran or no-op".
-  Run alone by commit lib/failure-paths.md when a failed create turns out to have created the MR.
+  Run it alone when a failed create turns out to have created the MR.
 
 mrtmp
-  Prints and creates the scratch dir, for the Protected-Branch Path (commit lib/alt-paths.md),
-  which skips step 7.
+  Prints and creates the scratch dir without preparing anything (written for the retired commit
+  skill's protected-branch path).
 """
 from __future__ import annotations
 
@@ -138,7 +133,7 @@ import sys
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parent
-DETECT_REMOTE = LIB.parent / "skills" / "mr-followup" / "lib" / "detect_remote.py"
+DETECT_REMOTE = LIB / "detect_remote.py"
 FILES = ("mr_ctx.json", "mr_diff.txt", "mr_draft", "mr_request.json", "mr_pres.json", "mr_body.md")
 CODEREVIEW_FLAGS = ("--leaf-only", "--sync-parent", "--clear-blocked")
 
@@ -271,8 +266,8 @@ def prepare(repo: str, branch: str, target_arg: str, draft_arg: str) -> int:
 
     rec = sib("stack_record.py", "record", "--repo", repo, "--target", target)
     if rec.returncode != 0:
-        put("warning", f"stack_record.py record failed (rc {rec.returncode}) — mr-followup cannot spot a "
-                       "squash-merged parent for this branch (continuing)")
+        put("warning", f"stack_record.py record failed (rc {rec.returncode}) — a squash-merged parent "
+                       "of this branch will not be spotted (continuing)")
 
     ahead = local_base_ahead(repo, target)
     if ahead:
@@ -293,7 +288,7 @@ def prepare(repo: str, branch: str, target_arg: str, draft_arg: str) -> int:
         det = sib("check_mr_draft.py", "--repo", repo, "--target", target)
         if det.returncode == 3:
             raise Stop("a plan's MR draft field is uncommitted or not a bare yes/no (WARNING above) — "
-                       "commit lib/failure-paths.md \"Step 7: other prepare stops\"")
+                       "fix that plan's header and commit it, then re-run prepare")
         if det.returncode != 0:
             raise Stop(f"check_mr_draft.py failed (rc {det.returncode}, stderr above) — MR not generated")
         draft = det.stdout.strip()
@@ -328,7 +323,7 @@ def body(repo: str, branch: str) -> int:
     ctx_file, pres_file, body_file = tmp / "mr_ctx.json", tmp / "mr_pres.json", tmp / "mr_body.md"
     ctx = read_json(ctx_file)
     if not isinstance(ctx, dict):
-        raise Stop(f"missing or unreadable {ctx_file} — run step 7's prepare first")
+        raise Stop(f"missing or unreadable {ctx_file} — run prepare first")
     why = ""
     if not pres_file.exists():
         why = "no mr_pres.json: no request, or the dispatch failed"
@@ -355,10 +350,6 @@ def body(repo: str, branch: str) -> int:
             pres_file.write_text(json.dumps(pres, indent=2), encoding="utf-8")
             put("warning", "the presentation had no title — using the HEAD commit subject")
         put("body", "presentation")
-    with open(body_file, "a", encoding="utf-8") as fh:
-        led = sib("also_fixed_ledger.py", "section", "--repo", repo, out=fh)
-    if led.returncode != 0:
-        put("warning", f"LEDGER_FAILED rc={led.returncode} — mr_body.md lacks the Also fixed section; fix and re-run body")
     with open(body_file, "a", encoding="utf-8") as fh:
         line = sib("tracker_config.py", "ticket-line", field(ctx, "branch_meta", "jira_key"), out=fh)
     if line.returncode != 0:
@@ -458,10 +449,6 @@ def after_create(repo: str, tmp: Path) -> None:
                 "--field", "gate=mr_created", "--field", "answer=created")
     if event.returncode != 0:
         put("warning", f"flow_telemetry.py event failed (rc {event.returncode}, continuing)")
-    clear = sib("also_fixed_ledger.py", "clear", "--repo", repo)
-    if clear.returncode != 0:
-        put("warning", f"LEDGER_FAILED rc={clear.returncode} — the Also-fixed ledger was not cleared; run "
-                       "also_fixed_ledger.py clear once fixed")
     transition(tmp)
 
 
@@ -469,15 +456,15 @@ def create(repo: str, branch: str, forge_arg: str) -> int:
     tmp = mrtmp_path(repo, branch)
     title = field(read_json(tmp / "mr_pres.json"), "title")
     if not title:
-        raise Stop(f"could not resolve the MR title (missing or empty title in {tmp}/mr_pres.json: step 7 did not "
+        raise Stop(f"could not resolve the MR title (missing or empty title in {tmp}/mr_pres.json: body did not "
                    "complete) — MR not created")
     target = field(read_json(tmp / "mr_ctx.json"), "branch_meta", "target")
     if not target:
         raise Stop(f"could not resolve the MR target branch (missing or empty branch_meta.target in {tmp}/mr_ctx.json: "
-                   "step 7 did not complete) — MR not created; an empty target would silently fall back to the default branch")
+                   "prepare did not complete) — MR not created; an empty target would silently fall back to the default branch")
     body_file = tmp / "mr_body.md"
     if not body_file.is_file():
-        raise Stop(f"could not read the MR body ({body_file} missing: step 7's body did not run) — MR not created")
+        raise Stop(f"could not read the MR body ({body_file} missing: body did not run) — MR not created")
     kind = forge_arg or detect_forge(repo)
     if not kind:
         raise Stop("could not detect the forge from origin (detect_remote stderr above) — re-run with --forge gitlab|github")
@@ -497,7 +484,7 @@ def create(repo: str, branch: str, forge_arg: str) -> int:
     if res is None or res.returncode != 0:
         why = "could not run" if res is None else f"rc {res.returncode}"
         raise Stop(f"create call failed ({why}, stderr above) — an MR may exist anyway: never retry the create, "
-                   "re-run step 6", 4)
+                   "check with mr_followup.py detect", 4)
     view = view_mr(repo, kind, branch)
     if view is None:
         raise Stop(f"MR source_branch mismatch or no MR found for branch '{branch}' — do not hand the URL to the user", 5)

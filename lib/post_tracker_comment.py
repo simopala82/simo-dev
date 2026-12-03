@@ -5,9 +5,7 @@
 """Post one gate-output comment to the ticket tracker, if configured.
 
 Single call site for every comment the canonical dev flow posts to a
-ticket: task-intake's direction and plan gates, review-loop's
-tests-performed and implementation-summary gates, and the verification notes
-posted at MR open (skills/commit/lib/verification-notes.md). Routes through tracker_config.py's
+ticket: task-intake's Direction, Plan and What to test comments. Routes through tracker_config.py's
 comment_cmd field, so posting is a silent no-op wherever comment_cmd is
 unconfigured for the ticket's prefix -- the same no-op-if-unconfigured
 contract every other tracker_config field already has.

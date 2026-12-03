@@ -4,29 +4,35 @@
 # ///
 """Flow events of the simo-dev flow: one JSONL file per task.
 
-A task ID (`<YYYYMMDDTHHMM>-<session8>`) is minted by `start` (task-intake step 1)
-and stored in the flow_state session flag; the worktree marker inherits it.
-Events go to <dir>/<task-id>.jsonl; outside a task only `step_start` is kept, in
+A task ID (`<YYYYMMDDTHHMM>-<session8>`) is minted by `start` (simo-dev:task-intake phase 1)
+and held by the session in <dir>/adopted/<session-id>, read by current_task. Events go to
+<dir>/<task-id>.jsonl; outside a task only `step_start` is kept, in
 <dir>/session-<session-id>.jsonl. <dir> is ~/.claude/state/dev-flow, or
 $SIMO_DEV_TELEMETRY_DIR. Events carry names, short answers, counts and times —
 never prompts, code or diffs; `outcome` alone has three summary fields.
-A session that never took part in a task and runs a work step of the flow (ADOPT_SKILLS:
-the Skill hook calls `adopt`) gets an adopted task: telemetry only, the flow state is
-left as it was. Its ID sits in <dir>/adopted/<session-id>, read by current_task but never
-by flow_state.is_active; it is the `task id:` line of the session's first prompt (a
-hand-off child joins its task, unless that task has an outcome), else a new ID, and the
-prompt's `parent task:` line becomes its `task_link`. A later `start` in that session
-releases the adopted task (handoff gate) and clears its ID.
-On every `start` and `adopt`, `session-*.jsonl` files, adopted IDs, and task files with no `outcome` that went untouched for 90 days are pruned; a finished task stays, so the journal keeps it.
+`start` writes a `task_bound` with `variant: lite` (the value task-intake-lite used before
+0.1.320, kept so the journal and the dashboard read every such task alike). A later `start` in
+that session releases the task the session held (handoff gate); a released task with no outcome,
+no sign of an MR (`_supersede`) and no other session's events also gets an outcome with result
+`superseded` (no attribution), so a task replaced mid-session never shows as stale. In a session
+that never took part in a task, `start` also writes a `late_start` gate dated at the transcript's
+first record, so a task started mid-session counts the work done before it.
+The retired full flow bound tasks in lib/flow_state.py's session flag and worktree marker, and
+gave a session that ran one of its work steps with no task an `adopted` one; nothing writes those
+any more, but current_task still reads the flag and the marker, and its step names still open a
+step (LEGACY_STEPS), so the tasks it recorded read as before.
+On every `start`, `session-*.jsonl` files, adopted IDs, and task files with no `outcome` that went untouched for 90 days are pruned; a finished task stays, so the journal keeps it.
 
-    flow_telemetry.py start --session S [--repo P] [--task-id T] [--parent-task T]
+    flow_telemetry.py start --session S [--repo P] [--task-id T] [--parent-task T] [--variant lite]
+`--variant` takes only `lite`, its default; cached task-intake bodies still pass it.
     flow_telemetry.py current [--session S] [--cwd P]
+    flow_telemetry.py find --branch B [--repo NAME]
     flow_telemetry.py event --type T [--session S] [--cwd P] [--task T] [--field k=v]...
     flow_telemetry.py close [--session S] [--task T]
     flow_telemetry.py attribute (--task T | --session S)
     flow_telemetry.py render [--out PATH]
     flow_telemetry.py reconcile
-`reconcile` closes tasks whose MR/PR was merged outside mr-followup's post-merge step (merged from
+`reconcile` closes tasks whose MR/PR was merged outside task-intake phase 11 (merged from
 the forge UI, by a batch session, after the session was archived). For each task with an
 `mr_created` gate and no `outcome`, the MR/PR is the `pr-link` record nearest in time to the last
 such gate in the gate's session transcript, within LINK_GAP_S (task_mr_url; `task_bound` has no
@@ -34,7 +40,7 @@ forge host, so a task without such a record stays open). Its state comes from `g
 parsed with strict=False: glab can emit raw control characters) or `gh pr view` (github.com only).
 A merged one, merged at least RECONCILE_GRACE_S ago from the task_bound branch, gets an `outcome`
 with result `merged`, no session, dated at merged_at, never at now. The grace period lets a live
-post-merge step record it first; it is no guarantee: a step 8.5 run later still appends its own
+phase 11 record it first; it is no guarantee: a phase 11 run later still appends its own
 outcome, and every reader takes the latest. The outcome's ts matters because it bounds the
 outcome bounds the task's cost window (flow_dashboard._task_until). A closed or open MR/PR, a
 branch mismatch, an unknown URL shape or a forge failure leave the task open. No attribution event
@@ -42,6 +48,10 @@ is added (the dashboard reads the transcripts). Each open task is queried at mos
 RECONCILE_EVERY_S (<dir>/reconcile-checked.json, plus its .lock: a run finding it held skips;
 with no open task and no cache yet, nothing is written).
 The CLI re-renders the journal when it closed any; flow_dashboard.py runs it before a full build.
+`find` prints one `task: <id>` line per lite task (a `task_bound` with `variant: lite`) with no outcome
+whose last `task_bound` branch is B
+(and, with --repo, whose last `task_bound` repo is NAME), newest first; rc 1 when none. A new session
+resuming a task looks it up there, then joins it with `start --task-id`.
 `--parent-task` appends a `task_link` event naming the task whose session started
 this one; a value that is not a well-formed task ID, or is this task's own ID, is
 ignored with a warning (an unknown ID is kept).
@@ -70,9 +80,9 @@ its cost; a failure there is a warning naming the `attribute --task` re-run, and
 outcome stays. `render` rewrites the journal whole from every task file;
 a journal not starting with the generated header is moved once to
 dev-flow-journal-archive.md next to it. `close` clears the session's task ID after the
-merge (the flag's or the adopted one) and leaves the flow as it was; with `--task T` it does so
+merge (the adopted one, or a full-flow flag's); with `--task T` it does so
 only when T is the task the session holds now (rc 1 otherwise: the session moved on).
-rc 0 done (an event outside a task is skipped, still rc 0), 1 `current` found
+rc 0 done (an event outside a task is skipped, still rc 0), 1 `current` or `find` found
 no task, 2 refused (bad type or field, unsafe task ID).
 """
 from __future__ import annotations
@@ -106,8 +116,8 @@ LONG_FIELDS = {"task", "friction", "notes"}
 INT_FIELDS = {"iteration", "sessions", "api_retries"}
 FIELDS = {
     "step_start": {"skill"},
-    "task_bound": {"ticket", "branch", "repo"},
-    "gate": {"skill", "gate", "answer"},
+    "task_bound": {"ticket", "branch", "repo", "variant"},
+    "gate": {"skill", "gate", "answer", "plan"},
     "retry": {"skill", "iteration"},
     "outcome": {"result", "mr", "task", "friction", "notes"},
     "attribution": {"by_step", "total", "cost", "unpriced", "sessions", "api_retries", "note"},
@@ -201,11 +211,10 @@ def read_events(path: Path) -> list[dict]:
     return events
 
 
-ADOPT_SKILLS = frozenset({
+# Work steps of the retired full flow: their step_start events, in tasks it recorded, still open a step.
+LEGACY_STEPS = frozenset({
     "simo-dev:plan-write", "simo-dev:plan-execute", "simo-dev:review-loop", "simo-dev:commit", "simo-dev:mr-followup",
 })
-_PROMPT_ID_RE = re.compile(r"^[ \t>*_-]*`?(task id|parent task)`?[*_]*:[*_`]*[ \t]*`?([^`\s*]+)`?[ \t]*$",
-                           re.MULTILINE | re.IGNORECASE)
 
 
 def adopted_file(session: str) -> Path:
@@ -224,9 +233,8 @@ def current_task(session: str, cwd: str) -> str:
     return flow_state.session_task(session) or adopted_task(session) or flow_state.worktree_task(cwd)
 
 
-def _first_prompt(transcript: str) -> tuple[str, str]:
-    """(text of the session's first user message that has text, timestamp of its first timed record)."""
-    first_ts = ""
+def _first_ts(transcript: str) -> str:
+    """Timestamp of the transcript's first timed record, '' when none can be read."""
     try:
         with open(transcript, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -234,29 +242,11 @@ def _first_prompt(transcript: str) -> tuple[str, str]:
                     obj = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if not isinstance(obj, dict):
-                    continue
-                if not first_ts and isinstance(obj.get("timestamp"), str) and _parse_ts(obj["timestamp"]):
-                    first_ts = obj["timestamp"]
-                if obj.get("type") != "user" or obj.get("isMeta"):
-                    continue
-                content = (obj.get("message") or {}).get("content")
-                if isinstance(content, list):
-                    content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
-                if isinstance(content, str) and content.strip():
-                    return content, first_ts
+                if isinstance(obj, dict) and isinstance(obj.get("timestamp"), str) and _parse_ts(obj["timestamp"]):
+                    return obj["timestamp"]
     except OSError:
         pass
-    return "", first_ts
-
-
-def prompt_ids(transcript: str) -> tuple[str, str]:
-    """(`task id:`, `parent task:`) lines of the session's first prompt, each '' when absent or not a task ID."""
-    found = {"task id": "", "parent task": ""}
-    for key, value in _PROMPT_ID_RE.findall(_first_prompt(transcript)[0] if transcript else ""):
-        if not found[key.lower()] and TASK_ID_RE.fullmatch(value):
-            found[key.lower()] = value
-    return found["task id"], found["parent task"]
+    return ""
 
 
 def _in_a_task(session: str) -> bool:
@@ -272,34 +262,16 @@ def _in_a_task(session: str) -> bool:
     return False
 
 
-def adopt(session: str, skill: str, transcript: str = "") -> str:
-    """Give a session that never took part in a task a telemetry-only one at its first work step;
-    '' (nothing written) when the skill is not a work step or the session already had a task, so a
-    session whose task step 8.5 closed never reopens it. The `adopted` gate is dated at the
-    transcript's first record, so the work done before that step falls in the task's window, and
-    the session's earlier `session-*.jsonl` lines move into the task. A `task id:` of a finished
-    task is not joined: it becomes the parent when the prompt names none. The adopted ID is
-    written last; an I/O failure midway leaves a partial task file, and the session is not
-    adopted later."""
-    if skill not in ADOPT_SKILLS or _in_a_task(session):
-        return ""
-    task_id, parent = prompt_ids(transcript)
-    if task_id and any(e.get("type") == "outcome" for e in read_events(task_file(task_id))):
-        task_id, parent = "", parent or task_id
-    task_id = task_id or new_task_id(session)
-    first = _parse_ts(_first_prompt(transcript)[1]) if transcript else None
-    gate = build_event("gate", task_id, session, {"skill": skill, "gate": "adopted", "answer": "no-intake"})
-    if first and first.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") < gate["ts"]:
-        gate["ts"] = first.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    path = task_file(task_id)
-    earlier = session_file(session)
-    for e in read_events(earlier):
-        append_event(path, {**e, "task": task_id})
-    append_event(path, gate)
-    record("step_start", session, "", {"skill": skill}, task=task_id)
-    if parent and parent != task_id:
-        record("task_link", session, "", {"parent": parent}, task=task_id)
-    earlier.unlink(missing_ok=True)
+def _dated_at_first_record(event: dict, transcript: str) -> dict:
+    """The event, its ts moved back to the transcript's first timed record when that is earlier."""
+    first = _parse_ts(_first_ts(transcript)) if transcript else None
+    if first and first.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") < event["ts"]:
+        event["ts"] = first.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return event
+
+
+def _hold(session: str, task_id: str) -> None:
+    """The session holds task_id in its adopted file: current_task reads it."""
     marker = adopted_file(session)
     marker.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -307,8 +279,6 @@ def adopt(session: str, skill: str, transcript: str = "") -> str:
         os.write(fd, f"{task_id}\n".encode("utf-8"))
     finally:
         os.close(fd)
-    prune(telemetry_dir())
-    return task_id
 
 
 def record(etype: str, session: str, cwd: str, fields: dict, task: str = "") -> Path | None:
@@ -344,20 +314,62 @@ def prune(directory: Path, now: float | None = None) -> None:
             pass
 
 
-def start(session: str, repo: str = "", task_id: str = "", parent_task: str = "") -> str:
+MR_STEPS = frozenset({"simo-dev:commit", "simo-dev:mr-followup"})
+# The intake label of `start` (the skill's name), the one tasks carried before 0.1.320, then the
+# label of the gates autorun-task-intake answers in task-intake's place.
+INTAKE_LABELS = ("simo-dev:task-intake", "simo-dev:task-intake-lite", "simo-dev:autorun-task-intake")
+
+
+def _supersede(old: str, session: str, new: str) -> None:
+    """Close `old` with a `superseded` outcome, dated now like the handoff gate that follows it, so
+    the work up to the new start stays in its cost window; the journal shows it at the next
+    render. Skipped when it has an outcome, may have an MR (an `mr_created` gate, a commit or
+    mr-followup step, or a task-intake review or merge gate: some MR paths record no gate;
+    the merge card or reconcile closes it, which an outcome would stop) or has another
+    session's events (a task another session shares, e.g. a hand-off child, is only released and
+    stays open)."""
+    events = read_events(task_file(old))
+    if not events or any(e.get("type") == "outcome" or e.get("gate") == "mr_created"
+                         or e.get("skill") in MR_STEPS and e.get("type") == "step_start"
+                         or e.get("skill") in INTAKE_LABELS and e.get("gate") in ("review", "merge")
+                         or e.get("session") not in (session, "", None) for e in events):
+        return
+    record("outcome", session, "", {"result": "superseded", "notes": f"superseded by {new}"}, task=old)
+
+
+def start(session: str, repo: str = "", task_id: str = "", parent_task: str = "", variant: str = "lite") -> str:
+    """The session holds the new task in its adopted file. In a session that never took part in a
+    task it also writes a `late_start` gate dated at the session transcript's first record (found by
+    session ID), so the task's window counts the work done before it, booked to no step (`(none)`);
+    its step_start stays at the command, where the dashboard's intake dedup expects it."""
     task_id = task_id or new_task_id(session)
     if not session or not TASK_ID_RE.fullmatch(task_id):
         raise ValueError(f"unsafe task id or no session: {task_id!r}")
+    if variant != "lite":
+        raise ValueError(f"unknown variant: {variant!r}")
+    transcript = (tu.find_main_transcript(session) or "") if not _in_a_task(session) else ""
     adopted = adopted_task(session)
-    if not flow_state.set_session(session, True, task_id):
-        raise ValueError("could not write the session flag")
-    if adopted:  # an intake after an adoption ends the adopted task's share of this session
-        if adopted != task_id:
-            record("gate", session, "", {"gate": "handoff", "answer": "released"}, task=adopted)
+    previous = {t for t in (adopted, flow_state.session_task(session)) if t and t != task_id}
+    for old in sorted(previous):  # a new task ends the share of this session in the one it held
+        for step in (lambda: _supersede(old, session, task_id),  # the old task's bookkeeping
+                     lambda: record("gate", session, "", {"gate": "handoff", "answer": "released"}, task=old)):
+            try:  # must not cost the new task its start
+                step()
+            except (ValueError, OSError) as exc:
+                print(f"flow_telemetry: could not release {old}: {exc}", file=sys.stderr)
+    if adopted:
         adopted_file(session).unlink(missing_ok=True)
-    if repo:
-        flow_state.set_worktree(repo, True, task_id)
-    record("step_start", session, repo, {"skill": "simo-dev:task-intake"}, task=task_id)
+    if flow_state.session_task(session) in previous:  # a legacy flag would still win in current_task
+        flow_state.clear_session_task(session)
+    _hold(session, task_id)
+    if transcript:
+        late = build_event("gate", task_id, session,
+                           {"skill": INTAKE_LABELS[0], "gate": "late_start", "answer": "first-record"})
+        now = late["ts"]
+        if _dated_at_first_record(late, transcript)["ts"] < now:
+            append_event(task_file(task_id), late)
+    record("step_start", session, repo, {"skill": INTAKE_LABELS[0]}, task=task_id)
+    record("task_bound", session, repo, {"variant": variant}, task=task_id)
     if parent_task and TASK_ID_RE.fullmatch(parent_task) and parent_task != task_id:
         record("task_link", session, repo, {"parent": parent_task}, task=task_id)
     elif parent_task:  # a bad line in a spawned prompt must not cost the task its telemetry
@@ -393,7 +405,9 @@ def _plus(a: dict, b: dict) -> dict:
 COMMIT, REVIEW_LOOP = "simo-dev:commit", "simo-dev:review-loop"
 # The skills that open a step. Any other skill is a helper of the step that called it (a
 # reviewer dispatch, a project skill): its step_start event is kept, its cost stays there.
-STEP_SKILLS = ADOPT_SKILLS | {"simo-dev:task-intake", "simo-dev:grill-me"}
+# Only task-intake's current label opens a step. Its lite label (tasks before 0.1.320) is a helper
+# unless first in the session, so a second task started there booked on the step already open.
+STEP_SKILLS = LEGACY_STEPS | {"simo-dev:task-intake", "simo-dev:grill-me"}
 
 
 def step_marks(events: list[dict]) -> dict[str, list[tuple[datetime, str]]]:
@@ -521,6 +535,12 @@ def attribute(task_id: str = "", session: str = "") -> dict:
             "cost": total_cost, "unpriced": unpriced, "sessions": len(sessions), "api_retries": sum(1 for rec in kept.values() if rec["retry"]), "note": note}
 
 
+def task_variant(task_id: str) -> str:
+    """The task's `task_bound` variant ('lite' for task-intake), '' for a full-flow task."""
+    return next((str(e["variant"]) for e in reversed(read_events(task_file(task_id)))
+                 if e.get("type") == "task_bound" and e.get("variant")), "")
+
+
 def open_tasks(session: str) -> list[tuple[str, str]]:
     """(task ID, branch) of the tasks this session still holds and that have no outcome, oldest
     first; a task the session released (its last event there is the handoff gate) is not held."""
@@ -540,6 +560,25 @@ def open_tasks(session: str) -> list[tuple[str, str]]:
         out.append((path.stem, next((str(e["branch"]) for e in reversed(events)
                                      if e.get("type") == "task_bound" and e.get("branch")), "")))
     return out
+
+
+def find_tasks(branch: str, repo: str = "") -> list[str]:
+    """IDs of the lite tasks with no outcome whose last task_bound branch (and repo, when given) match, newest
+    first. A full-flow task is never listed: joining it with `start --variant lite` would turn it into a lite one."""
+    found = []
+    for path in sorted(telemetry_dir().glob("*.jsonl"), reverse=True):
+        if path.name.startswith("session-"):
+            continue
+        events = read_events(path)
+        if any(e.get("type") == "outcome" for e in events):
+            continue
+        bound = [e for e in events if e.get("type") == "task_bound"]
+        if not any(e.get("variant") == "lite" for e in bound):
+            continue
+        last = {k: next((str(e[k]) for e in reversed(bound) if e.get(k)), "") for k in ("branch", "repo")}
+        if last["branch"] == branch and (not repo or last["repo"] == repo):
+            found.append(path.stem)
+    return found
 
 
 def journal_path() -> Path:
@@ -578,7 +617,7 @@ def render_task(task_id: str, events: list[dict]) -> str:
     bound: dict = {}
     for e in events:
         if e.get("type") == "task_bound":
-            bound.update({k: e[k] for k in ("ticket", "branch", "repo") if k in e})
+            bound.update({k: e[k] for k in ("ticket", "branch", "repo", "variant") if k in e})
     outcomes = [e for e in events if e.get("type") == "outcome"]
     outcome = outcomes[-1] if outcomes else {}
     attrs = [e for e in events if e.get("type") == "attribution"]
@@ -602,6 +641,7 @@ def render_task(task_id: str, events: list[dict]) -> str:
     lines = [
         f"## {date} · {bound.get('repo') or 'n/a'} · {bound.get('branch') or 'n/a'} · task {task_id}",
         f"- ticket: {bound.get('ticket') or 'none'}",
+        *([f"- variant: {bound['variant']}"] if bound.get("variant") else []),
         *([f"- parent task: {links[-1]['parent']}"] if links else []),
         f"- task: {outcome.get('task', 'n/a')}",
         f"- result: {result}",
@@ -825,9 +865,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default="")
     p.add_argument("--task-id", default="")
     p.add_argument("--parent-task", default="")
+    p.add_argument("--variant", default="lite", choices=["lite"])
     p = sub.add_parser("current")
     p.add_argument("--session", default=session_default)
     p.add_argument("--cwd", default="")
+    p = sub.add_parser("find")
+    p.add_argument("--branch", required=True)
+    p.add_argument("--repo", default="")
     p = sub.add_parser("close")
     p.add_argument("--session", default=session_default)
     p.add_argument("--task", default="")
@@ -854,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"reconcile: {len(closed)} task(s) closed")
             return 0
         if args.cmd == "start":
-            print(f"task: {start(args.session, args.repo, args.task_id, args.parent_task)}")
+            print(f"task: {start(args.session, args.repo, args.task_id, args.parent_task, args.variant)}")
             return 0
         if args.cmd == "attribute":
             got = attribute(task_id=args.task, session=args.session)
@@ -881,8 +925,13 @@ def main(argv: list[str] | None = None) -> int:
             if adopted:
                 adopted_file(args.session).unlink(missing_ok=True)
                 closed = True
-            print("task: closed" if closed else "task: no flow flag for this session")
+            print("task: closed" if closed else "task: no task held by this session")
             return 0 if closed else 1
+        if args.cmd == "find":
+            found = find_tasks(args.branch, args.repo)
+            for task in found:
+                print(f"task: {task}")
+            return 0 if found else 1
         if args.cmd == "current":
             task = current_task(args.session, args.cwd)
             if task:

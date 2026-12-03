@@ -3,7 +3,7 @@
 Shell state does not survive between Bash calls, so a fenced block executed on its own
 sees MRTMP unset and every `"$MRTMP/<file>"` resolves from `/`. The consequence is silent
 rather than loud: `mr_presentation.py --normalize-presentation "/mr_pres.json"` exits
-non-zero and `lib/mr_create.py body` (commit step 7) routes that non-zero into its minimal
+non-zero and `lib/mr_create.py body` routes that non-zero into its minimal
 fallback body, so the MR is created with a degraded description; `json_field.py
 "$MRTMP/mr_pres.json" title` on the same missing file yields an empty MR title.
 
@@ -24,15 +24,15 @@ Four mechanical assertions, no classification, in the order the functions appear
 
 Scope is the fence tag, not a judgment about content: `.md` fenced blocks tagged `bash` or
 `sh`, plus whole `.sh` files. This differs from `test_plugin_root_form.py`, which treats every
-fence as shell — deliberately, because two untagged fences in
-`skills/mr-review/lib/findings-prompt.md` are agent-prompt templates that legitimately write
-`<paste from $MRTMP/review_diff.txt>` and are not executed. Limit of that choice, observed
+fence as shell — deliberately, because untagged fences can be agent-prompt templates that
+legitimately write `<paste from $MRTMP/...>` and are not executed (two such fences sat in the
+retired `mr-review` skill's `lib/findings-prompt.md`, removed 2026-12-02). Limit of that choice, observed
 2026-08-22 and not a closed set: a real shell block written with an untagged fence would
 escape this guard. `sh` is in the tag set so such a fence would be covered, not because one
 exists — measured on this tree 2026-08-22: 67 ```bash fences and no ```sh.
 
 A comment line is skipped, because a comment cannot dereference anything. That is not a
-courtesy: `skills/mr-followup/lib/pipeline-scripts.md`'s poll script explains its own `$0.err`
+courtesy: the retired mr-followup skill's pipeline-scripts.md poll script explained its own `$0.err`
 naming with `# … one fixed name inside the $MRTMP dir`, and the script it documents never reads
 the variable at runtime — it is written INTO that directory and refers to itself as `$0`. Only a
 whole-line comment is skipped; a use with a trailing comment after it is still checked, and a
@@ -67,19 +67,18 @@ those lines are commands a Bash call actually runs and that bind nothing at the 
 `skills/mr-review/SKILL.md`'s
 three `> "$MRTMP/review_meta.json"` producer bullets, its `[ -s "$MRTMP/review_jira_full.txt" ]`
 test, and the two `MERMAID=$(python3 .../json_field.py "$MRTMP/..." mermaid)` preview lines in
-that file and in `skills/commit/SKILL.md` (census dated 2026-08-22; commit's preview line now takes the
-`mrtmp:` literal, 2026-11-25). Those sites rely on their file's convention sentence instead, and this
+that file and in the retired commit skill (census dated 2026-08-22). Those sites rely on their file's convention sentence instead, and this
 guard cannot see them. Assertion 3 inherits that blind spot across flows, not only within a
 file: it compares per file, so a file holding exactly ONE binding is compared to nothing and a
 lone divergent-but-prefixed key passes assertions 1-3 (constructed and confirmed 2026-08-22 by adding
-such a fence to `skills/mr-followup/lib/pipeline-scripts.md`; assertion 4, added later, catches
-one whose `<repo>` segment is not the common-dir form). That file is the live instance —
+such a fence to the retired mr-followup skill's pipeline-scripts.md; assertion 4, added later, catches
+one whose `<repo>` segment is not the common-dir form). That file was the live instance —
 it has no binding in a shell fence at all, and its agreement with `lib/mr_create.py`'s Python derivation (pinned by `test_mr_create.py`) rests
 on a THIRD spelling, written in prose, that keys on the substituted `<worktree-abs>` and
 `printf '%s' "<branch>"` literals instead of reading the cwd. Grouping the files by intended form
 was the alternative and was rejected: it classifies rather than forbids, and the map ages.
 
-Commit steps 7 and 9 bind no `MRTMP` in a fence any more: `lib/mr_create.py` derives it in Python
+No skill fence binds `MRTMP` for the MR any more: `lib/mr_create.py` derives it in Python
 (outside this guard's `.md`/`.sh` scope) and `test_mr_create.py` pins its byte-compatibility with the
 shell form.
 
@@ -187,7 +186,8 @@ def test_mrtmp_bindings_are_uniform_within_a_file():
     A block keyed differently from the block that wrote the file gets a different directory, so
     `/tmp/claude_mr_$(basename "$PWD")_…` passes the prefix assertion and still loses the file.
     Uniformity per file is the forbid-style form of that: files may legitimately use different
-    forms (`skills/mr-review/SKILL.md` is the file with fence bindings today; commit's form moved into
+    forms (the retired `mr-review` skill was the last file with fence bindings, removed 2026-12-02,
+    so today the guard scans none; commit's form moved into
     `lib/mr_create.py`, keyed on the task worktree), so the comparison cannot be tree-wide. Compared stripped, so
     an indented copy of the same binding is not an offender.
     """

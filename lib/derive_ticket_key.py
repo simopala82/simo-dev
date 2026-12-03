@@ -4,9 +4,8 @@
 # ///
 """Derive the ticket key from a git branch name for the canonical dev flow.
 
-Single source of truth for ticket-key derivation used by simo-dev:commit
-(build_mr_ctx.py + commit-message scope) and simo-dev:mr-followup (step 1
-+ step 8 transitions). Prints the key (uppercased) to stdout, or an empty
+Single source of truth for ticket-key derivation (callers include lib/mr_create.py,
+lib/mr_followup.py, lib/build_mr_ctx.py, task-intake's lib/resume.md). Prints the key (uppercased) to stdout, or an empty
 string when no valid key is present.
 
 Usage:
@@ -32,9 +31,9 @@ Three guards, matching the three cases:
    line = a ticket key, e.g. "PROJ-1994") at/above --cwd, same walk-up/boundary
    as the no-tracker marker above, wins over the branch-derived key below.
    Worktree-local and untracked — never commit it. Written by
-   simo-dev:task-intake's "late umbrella promotion" (step 2.5): when a ticket
-   already in flight turns out to need a split, this points every later flow
-   transition (commit, mr-followup) at the new sub-task instead of the
+   task-intake's lib/split.md for a split found mid-task: when a ticket
+   already in flight turns out to need a split, this points every later
+   transition (MR creation, post-merge) at the new sub-task instead of the
    already-pushed branch's own key, without renaming that branch.
 
 3. Anchored match. The regex `^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]+` is anchored to

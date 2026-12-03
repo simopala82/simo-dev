@@ -21,6 +21,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SIMO_DEV_TELEMETRY_DIR", str(tmp_path / "dev-flow"))
     monkeypatch.setenv("SIMO_DEV_FLOW_ACTIVE_DIR", str(tmp_path / "active"))
     monkeypatch.setenv("SIMO_DEV_DASHBOARD_CACHE", str(tmp_path / "dash-cache.json"))
+    monkeypatch.setenv("SIMO_DEV_DESKTOP_SESSIONS", str(tmp_path / "desktop-sessions"))
     return tmp_path
 
 
@@ -101,6 +102,31 @@ def test_orphans_skip_the_intake_line_written_before_start(env):
     tasks = fd.load_tasks(directory)
     assert [t[0] for t in tasks] == ["20260105T1000-sid1"]
     assert [(o["session"], o["skill"]) for o in fd.load_orphans(directory, tasks)] == [("sid2", "simo-dev:commit")]
+
+
+def test_orphans_absorb_an_autorun_launch_into_the_task_its_session_opens(env):
+    _events("20260105T1000-sid1", TASK_ROWS)
+    _events("20260105T0805-sid3", [
+        ("2026-01-05T08:00:00Z", "gate", {"skill": "simo-dev:task-intake", "gate": "late_start", "answer": "first-record"}),
+        ("2026-01-05T08:05:00Z", "step_start", {"skill": "simo-dev:task-intake"})], session="sid3")
+    directory = ft.telemetry_dir()
+
+    def autorun(session, ts):
+        return {"ts": ts, "type": "step_start", "task": "", "session": session, "skill": "simo-dev:autorun-task-intake"}
+
+    _write(directory / "session-sid1.jsonl", [
+        autorun("sid1", "2026-01-05T09:57:00Z"),  # launched, but no task opened within the dedup window
+        autorun("sid1", "2026-01-05T09:58:59Z"),  # one second past the dedup window
+        autorun("sid1", "2026-01-05T09:59:00Z"),  # the dedup window's edge
+        autorun("sid1", "2026-01-05T09:59:57Z"),  # the launch, just before task-intake's start opens the task
+        autorun("sid1", "2026-01-05T11:00:30Z"),  # at the handoff gate: the span's end is exclusive
+        autorun("sid1", "2026-01-05T11:30:00Z")])  # a stale re-fire after the session released the task (handoff gate)
+    _write(directory / "session-sid2.jsonl", [autorun("sid2", "2026-01-05T10:40:00Z")])  # a session with no task
+    _write(directory / "session-sid3.jsonl", [autorun("sid3", "2026-01-05T08:02:00Z")])  # launch inside a late_start span
+    orphans = fd.load_orphans(directory, fd.load_tasks(directory))
+    assert [(o["session"], o["ts"]) for o in orphans] == [
+        ("sid1", "2026-01-05T09:57:00Z"), ("sid1", "2026-01-05T09:58:59Z"), ("sid2", "2026-01-05T10:40:00Z"),
+        ("sid1", "2026-01-05T11:00:30Z"), ("sid1", "2026-01-05T11:30:00Z")]
 
 
 def test_build_task_buckets_tokens_per_step_and_counts_rounds(env):
@@ -590,8 +616,8 @@ def test_summary_cards_and_cost_bars_compare_tasks():
     models = [_model("T1", "Add retry", 10, "2026-01-05T10:00:00Z"), _model("T2", "", 30, "2026-01-06T10:00:00Z")]
     cards = fd.summary_cards(models)
     assert "<b>2</b>" in cards and "2 merged" in cards
-    assert "<b>2,000</b>" in cards  # total cache read
     assert "<b>4m</b>" in cards  # total wait 2 × 120s, ft._duration format
+    assert cards.count('<div class="card">') == 4 and "cache read" not in cards
     for m in models:
         m["status"] = "done"
     table = fd.overview(models)
@@ -613,7 +639,7 @@ def test_overview_names_links_and_sort_keys(env, monkeypatch):
     out = env / "dash.html"
     assert fd.main(["--out", str(out)]) == 0
     page = out.read_text(encoding="utf-8")
-    assert '<table id="overview">' in page and '<a href="#task-T1">Add retry to export</a>' in page
+    assert '<table id="overview">' in page and '<a href="#task-T1" title="Add retry to export">Add retry to export</a>' in page
     assert '<a href="https://tracker.example.invalid/browse/PROJ-7">PROJ-7</a>' in page
     assert '<a href="https://example.invalid/mr/1">MR</a>' in page
     assert 'data-text="add retry to export' in page and 'data-v="' in page
@@ -640,7 +666,7 @@ def test_sections_collapse_and_details_are_visible_without_hover(env):
     assert "Estimated cost per task" not in page and 'class="cards"' in page
 
 
-def test_overview_can_group_by_repo_and_nest_child_sessions(env):
+def test_overview_nests_child_sessions_and_groups_by_status_or_tree(env):
     proj = _project(env)
     _write(proj / "sid1.jsonl", [_usage("a", "2026-01-05T10:05:00Z", output_tokens=1),
                                  {"type": "custom-title", "customTitle": "Intake of the export work"}])
@@ -657,12 +683,13 @@ def test_overview_can_group_by_repo_and_nest_child_sessions(env):
     assert m["sessions"][1]["tokens"]["output_tokens"] == 2
     assert sum(s["tokens"]["output_tokens"] for s in m["sessions"]) == m["total"]["output_tokens"]
     html_ = fd.overview(models)
-    assert 'class="task-row"' in html_ and 'data-repo="example-repo"' in html_ and 'data-root="sid1"' in html_
-    assert 'data-root-title="Intake of the export work"' in html_
+    assert 'class="task-row"' in html_ and "example-repo" in html_
     assert html_.count('<tr class="sess" data-task="T1">') == 2
     assert "↳ Add retry to export" in html_
-    assert '<select id="group" hidden>' in html_ and '<option value="session">' in html_
+    assert '<select id="group" hidden>' in html_ and '<option value="tree">' in html_
+    assert 'value="session"' not in html_ and 'value="repo"' not in html_ and 'value="intake"' not in html_
     assert "function render(" in fd.SCRIPT
+    assert "s.hidden=t.hidden||'task-'+t.dataset.id!==cur" in fd.SCRIPT  # session rows only under the open task
 
 
 def test_a_single_session_task_has_no_nested_rows(env):
@@ -672,12 +699,12 @@ def test_a_single_session_task_has_no_nested_rows(env):
     assert len(models[0]["sessions"]) == 1 and 'class="sess"' not in fd.overview(models)
 
 
-def test_mean_and_median_differ_and_newest_first_is_by_time():
+def test_the_median_card_and_newest_first_is_by_time():
     models = [_model("T1", "a", 10, "2026-01-05T10:00:00Z"), _model("T2", "b", 20, "2026-01-05T12:15:00+02:00"),
               _model("T3", "c", 300, "2026-01-05T10:30:00Z")]
     costs = sorted(m["cost"] for m in models)
     cards = fd.summary_cards(models)
-    assert f"<b>{fd._usd(sum(costs) / 3)}</b><span>mean $ est., tasks with tokens</span>" in cards
+    assert "mean $" not in cards
     assert f"<b>{fd._usd(costs[1])}</b><span>median $ est., tasks with tokens</span>" in cards
     assert [m["id"] for m in fd._newest_first(models)] == ["T3", "T2", "T1"]  # 12:15+02:00 is 10:15Z: between T1 and T3
 
@@ -893,7 +920,43 @@ def test_overview_and_sections_put_running_then_stale_then_done(env):
     assert 'data-status="running"' in page and 'data-status="done"' in page
     assert '<select id="status" hidden>' in page and '<option value="status">group by status</option>' in page
     assert "generated 2026-01-06 12:00 UTC" in page
-    assert "<b>1</b><span>running · 1 stale (no activity for 24h)</span>" in fd.summary_cards(models)
+    assert "<b>1</b><span>running · 1 stale (no activity for 24h) · 0 archived</span>" in fd.summary_cards(models)
+
+
+def _desktop(env, name, cli_sid, archived, compact=True):
+    path = env / "desktop-sessions" / "acct" / "org" / f"local_{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"sessionId": f"local_{name}", "cliSessionId": cli_sid, "isArchived": archived}
+    path.write_text(json.dumps(body, separators=(",", ":")) if compact else json.dumps(body, indent=2))
+
+
+def test_an_open_task_whose_sessions_are_all_archived_is_archived(env):
+    _desktop(env, "a", "sid2", True)
+    _desktop(env, "b", "sid3", True, compact=False)
+    _desktop(env, "c", "sid1", True)  # T1 is done: the outcome wins
+    _events("T4", [("2026-01-06T09:00:00Z", "step_start", {"skill": fd.INTAKE})], session="sid2")
+    _events("T4", [("2026-01-06T09:30:00Z", "step_start", {"skill": "simo-dev:plan-execute"})], session="sid4")
+    _desktop(env, "d", "sid4", False)
+    by_id = {m["id"]: m for m in _three_states(env)}
+    assert by_id["T2"]["status"] == "archived" and by_id["T3"]["status"] == "archived"
+    assert by_id["T1"]["status"] == "done"
+    assert by_id["T4"]["status"] == "running"  # sid4 is not archived
+    models = list(by_id.values())
+    page = fd.render_html(models, NOW)
+    assert '<span class="badge st-archived" title="open, every session archived in the desktop app: ' in page
+    assert ">archived · 2d ago</span>" in page and 'data-status="archived"' in page
+    assert '<option value="archived">archived</option>' in page
+    rows = [page.index(f'class="task-row" data-id="{t}"') for t in ("T4", "T2", "T1")]
+    assert rows == sorted(rows)
+    assert "running · 0 stale (no activity for 24h) · 2 archived" in fd.summary_cards(models)
+
+
+def test_a_missing_or_broken_desktop_store_archives_nothing(env):
+    assert fd.archived_sessions(env / "desktop-sessions") == set()
+    bad = env / "desktop-sessions" / "a" / "o" / "local_x.json"
+    bad.parent.mkdir(parents=True)
+    bad.write_text('{"isArchived":true,')
+    assert fd.archived_sessions(env / "desktop-sessions") == set()
 
 
 def test_a_closed_task_that_is_not_merged_shows_its_result_and_mr(env):
@@ -930,22 +993,70 @@ def test_sessions_get_a_thin_bar_on_the_task_scale(env):
     assert 'style="width:100.00%"' in table and 'style="width:75.00%"' in table and 'style="width:25.00%"' in table
 
 
-def test_the_page_has_a_period_filter_and_a_pager(env):
+def test_the_page_has_a_pager_and_one_period_select(env):
     page = fd.render_html(_three_states(env), NOW)
-    assert f'<body data-now="{NOW.timestamp():.0f}">' in page
-    assert '<select id="period" hidden' in page and '<option value="30">active in the last 30 days</option>' in page
+    assert page.count('<select id="period"') == 1 and "data-last=" not in page
     assert f'<div class="pager" id="pager" data-size="{fd.PAGE_SIZE}" hidden>' in page
-    last = fd._ts("2026-01-06T10:00:00Z").timestamp()  # T2's last activity: its transcript record
-    assert f'data-id="T2" data-text=' in page and f'data-last="{last:.0f}"' in page
-    assert page.count('data-last="') == 6  # a row and a section per task
-    assert "per.addEventListener('change',reset)" in page and "ordered.slice(page*size" in page
+    assert 'data-id="T2" data-text=' in page and "ordered.slice(page*size" in page
 
 
-def test_the_overview_wraps_long_cells_instead_of_scrolling(env):
+def test_the_overview_name_cell_is_one_line_with_the_repo_under_it(env):
     page = fd.render_html(_three_states(env), NOW)
-    assert '<td class="wrapit">example-repo<br><small class="muted">feat/example</small></td>' in page
-    assert ">2026-01-05<br>10:00</td>" in page  # date and time on two lines
-    assert "#overview td.wrapit{overflow-wrap:anywhere" in page
+    row = page.split('data-id="T1"', 1)[1].split("</tr>", 1)[0]
+    assert '<td class="nm"><a href="#task-T1" title="' in row and '<small class="muted">example-repo · T1</small></td>' in row
+    assert row.count("<td") == 6 and "<br>" not in row.split("</td>", 1)[0]  # no repo / branch column, no wrapped name
+    assert "#overview td.nm>a,#overview td.nm>small{display:block;overflow:hidden;text-overflow:ellipsis" in page
+    head = page.split('<table id="overview"><thead>')[1].split("</thead>")[0]
+    assert "start (UTC)" not in head and "started 2026-01-05 10:00 UTC" in page  # the start moved to the task section
+
+
+def test_the_overview_has_six_columns_and_the_legend_sits_in_the_header(env):
+    page = fd.render_html(_three_states(env), NOW)
+    head = page.split('<table id="overview"><thead><tr>')[1].split("</tr></thead>")[0]
+    assert head.count("<th") == 6 and ">ticket / MR</th>" in head and "repo / branch" not in head
+    assert "cache %" not in head and "human wait" not in head and "intake" not in head
+    header = page.split('<header class="top">', 1)[1].split("</header>", 1)[0]
+    assert '<details class="legend-box"><summary>legend</summary>' in header and '<nav class="tabs" hidden>' in header
+    assert "scroll-margin-top:calc(var(--hdr-h) + 12px)" in page  # a tab's anchor jump stops under the sticky header
+    assert "d.hidden=d.id!==cur" in fd.SCRIPT  # one task section at a time, the clicked row's
+
+
+def test_explanations_sit_behind_an_info_tip(env):
+    page = fd.render_html(_three_states(env), NOW)
+    assert '<h2>Tasks <button type="button" class="info" aria-label="about" aria-description="click a row for its details' in page
+    assert '<h2>Charts <button type="button" class="info" aria-label="about" aria-description="tracked tasks only' in page
+    assert '<p class="muted">click a row' not in page and '<p class="muted">tracked tasks only' not in page
+    tip = 'a &quot;b&quot; &lt;c&gt;'  # a short accessible name: the heading is not named after the whole tip
+    assert fd._tip('a "b" <c>') == (f' <button type="button" class="info" aria-label="about" aria-description="{tip}" '
+                                    f'data-tip="{tip}">i</button>')
+    assert '<br><span class="muted">no data yet</span>' in fd._empty("x")  # an empty chart keeps its note in clear
+
+
+def test_status_chips_drive_the_hidden_status_select(env):
+    page = fd.render_html(_three_states(env), NOW)
+    toolbar = page.split('<div class="toolbar">', 1)[1].split('<ul class="legend">', 1)[0]
+    chips = toolbar.split('<div class="chips" id="chips" hidden>', 1)[1].split("</div>", 1)[0]
+    assert [c.split('"', 1)[0] for c in chips.split('data-v="')[1:]] == ["all", "running", "stale", "archived", "done", "untracked"]
+    assert '<select id="status" hidden>' in toolbar and 'id="filter"' in toolbar and 'id="pager"' in toolbar
+    assert "st.hidden=false" not in fd.SCRIPT and "chips.hidden=false" in fd.SCRIPT
+    assert "st.value=c.dataset.v;reset();" in fd.SCRIPT and "cnt[c.dataset.v]" in fd.SCRIPT
+
+
+def test_the_task_section_opens_as_a_side_panel_without_moving_the_page(env):
+    page = fd.render_html(_three_states(env), NOW)
+    assert '<button type="button" class="drawer-x" title="close (Esc)" aria-label="close">✕</button></summary>' in page
+    assert page.count('<div class="backdrop" hidden></div>') == 1
+    assert "body.js details.task{position:fixed" in page and ".drawer-x{display:none}" in page  # a side panel only with the script
+    assert "document.body.classList.add('js')" in fd.SCRIPT
+    assert "scrollIntoView" not in fd.SCRIPT and "location.hash=id" not in fd.SCRIPT  # no jump to the section
+    assert "history.replaceState(null,'',location.pathname+location.search+(id?'#'+id:''))" in fd.SCRIPT
+    assert "e.key==='Escape'&&cur&&view==='view-tasks'" in fd.SCRIPT  # Esc only closes a panel on screen
+    assert "e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button" in fd.SCRIPT  # a modified click keeps the browser's action
+    assert "new ResizeObserver(hh)" in fd.SCRIPT
+    assert fd.SCRIPT.index("nav.hidden=false") < fd.SCRIPT.rindex("hh();")  # the header height after the tabs show
+    assert "py:cur&&" in fd.SCRIPT and "sp.scrollTop=+saved.py" in fd.SCRIPT  # the reload keeps the panel's scroll
+    assert "cur=saved.cur&&document.getElementById(saved.cur)" in fd.SCRIPT  # a task gone since the reload opens nothing
+    assert fd.SCRIPT.index("if(!f||!g||!st||!tb||!chips)return;") < fd.SCRIPT.index("classList.add('js')")
 
 
 def _orphan(session, ts, skill="simo-dev:commit"):
@@ -998,23 +1109,20 @@ def test_a_closed_task_without_handoff_frees_its_session_after_its_last_event(en
     assert run["total"]["output_tokens"] == 20
 
 
-def test_the_overview_card_totals_the_untracked_runs(env):
+def test_the_overview_cards_leave_out_the_untracked_runs(env):
     _outside_fixture(env)
     models = fd.build(ft.telemetry_dir(), now=NOW)
-    runs = [m for m in models if m.get("untracked")]
-    cards = fd.summary_cards(models)
-    assert f"<b>≈{fd._usd(sum(m['cost'] for m in runs))}</b><span>$ est. untracked runs, 3 sessions</span>" in cards
-    assert "untracked runs" not in fd.summary_cards([m for m in models if not m.get("untracked")])
+    assert fd.summary_cards(models) == fd.summary_cards([m for m in models if not m.get("untracked")])
 
 
-def test_the_page_offers_an_auto_refresh_that_keeps_the_view(env):
+def test_the_page_auto_refreshes_and_keeps_the_view(env):
     page = fd.render_html(_three_states(env), NOW)
-    assert '<label class="muted" id="refresh-box" hidden' in page
-    assert '<option value="0">off</option>' in page and '<option value="5">every 5 min</option>' in page
+    assert f'<body data-refresh="{fd.REFRESH_MIN}" data-now="{int(NOW.timestamp())}">' in page and f"reloads every {fd.REFRESH_MIN} min" in page
+    assert 'id="refresh"' not in page
     script = fd.SCRIPT
     assert "location.reload()" in script and "document.visibilityState!=='visible'" in script
     assert "sessionStorage.setItem(KEY" in script and "sessionStorage.removeItem(KEY)" in script
-    assert "localStorage.getItem(PREF)||'5'" in script  # every 5 min unless the viewer chose otherwise
+    assert "cur:cur" in script and "cur=saved.cur&&" in script  # the open task survives the reload
     assert "if(document.activeElement===f&&f.value)return;" in script  # never while typing a filter
 
 
@@ -1047,7 +1155,7 @@ def test_step_totals_sum_every_task_by_skill_costliest_first():
     assert by[fd.BEFORE]["tokens"]["output_tokens"] == 50 and by[fd.BEFORE]["tasks"] == 1
     assert short == 1 and missing == pytest.approx(1.0)
     html_ = fd.steps_overview([a, b])
-    assert '<table id="by-step">' in html_ and "<td class=\"wrapit\">plan-write</td>" in html_
+    assert '<table class="by-step">' in html_ and "<td class=\"wrapit\">plan-write</td>" in html_
     assert html_.index("plan-write") < html_.index(">review-loop<") < html_.index(fd.BEFORE)
     assert "1 task(s) with no per-step breakdown" in html_
 
@@ -1058,7 +1166,7 @@ def test_the_page_shows_cost_by_step_before_the_task_table(env):
     out = env / "dash.html"
     assert fd.main(["--out", str(out)]) == 0
     page = out.read_text(encoding="utf-8")
-    assert page.index("Cost by step, all tasks") < page.index("<h2>Tasks</h2>")
+    assert page.index("Cost by step") < page.index("<h2>Tasks ")
     assert "no per-step breakdown" not in page
 
 
@@ -1072,9 +1180,11 @@ def test_the_page_is_split_into_views_with_tabs(env):
     assert fd.main(["--out", str(out)]) == 0
     page = out.read_text(encoding="utf-8")
     assert ('<nav class="tabs" hidden><a href="#view-overview">Overview</a><a href="#view-charts">Charts</a>'
-            '<a href="#view-tasks">Tasks (1 + 3 untracked)</a></nav>') in page
+            '<a href="#view-tasks">Tasks (1 + 3 untracked)</a><select id="period"') in page
     overview, charts, tasks = (page.index(f'<section class="view" id="view-{k}">') for k in ("overview", "charts", "tasks"))
-    assert overview < page.index('class="cards"') < page.index("Cost by step, all tasks") < charts
+    # the summary cards sit under the header, on every tab
+    assert page.index("</header>") < page.index('<div class="period strip" data-days="0">') < page.index('class="cards"') < overview
+    assert overview < page.index('<div class="period" data-days="0">') < page.index("Cost by step") < charts
     assert charts < page.index('<div class="charts" data-days="0">') < tasks
     assert tasks < page.index('<table id="overview">') < page.index('id="task-T1"')
     assert "view-outside" not in page and "Out-of-task" not in page
@@ -1116,7 +1226,7 @@ def test_untracked_runs_count_in_cost_by_step_but_not_in_the_task_cards(env):
     assert commit["runs"] == 4 and commit["tasks"] == 3  # two in the untracked sid1 run, one each in sid7 and sid8
     page = fd.render_html(models, NOW)
     assert '<span class="badge st-untracked" title="flow steps with no task ID' in page and '">untracked</span>' in page
-    assert '<option value="untracked">untracked</option>' in page and "untracked:3" in page
+    assert '<option value="untracked">untracked</option>' in page and "untracked:4" in page
 
 
 def test_a_task_run_has_no_untracked_rows(env):
@@ -1125,15 +1235,24 @@ def test_a_task_run_has_no_untracked_rows(env):
     assert [m["id"] for m in models] == ["T1"]
 
 
-def test_a_session_adopted_without_intake_is_a_task_under_its_parent(env):
+def test_a_historical_adopted_task_is_a_task_under_its_parent(env):
+    """The retired full flow's adoption (flow_telemetry.adopt, since removed) left task files shaped like
+    this one: an `adopted` gate dated at the session's first record, the earlier session lines moved in,
+    the parent link. The dashboard keeps reading them."""
     _events("20260105T1000-sid1", TASK_ROWS)
     prompt = _project(env) / "sid9.jsonl"
     _write(prompt, [_user("2026-01-05T11:10:00Z", "follow-up work\nparent task: 20260105T1000-sid1"),
                     _usage("pre", "2026-01-05T11:15:00Z", model="claude-sonnet-5", output_tokens=40)])
-    ft.record("step_start", "sid9", "", {"skill": "simo-dev:tdd"})  # before the adoption: a session-*.jsonl line
-    child = ft.adopt("sid9", "simo-dev:commit", str(prompt))
-    ft.record("step_start", "sid9", "", {"skill": "simo-dev:mr-followup"})
-    models = fd.build(ft.telemetry_dir(), now=datetime.now(timezone.utc))
+    child = "20260105T1110-sid9"
+    for ts, etype, fields in [
+        ("2026-01-05T11:12:00Z", "step_start", {"skill": "simo-dev:tdd"}),
+        ("2026-01-05T11:10:00Z", "gate", {"skill": "simo-dev:commit", "gate": "adopted", "answer": "no-intake"}),
+        ("2026-01-05T11:20:00Z", "step_start", {"skill": "simo-dev:commit"}),
+        ("2026-01-05T11:20:00Z", "task_link", {"parent": "20260105T1000-sid1"}),
+        ("2026-01-05T11:30:00Z", "step_start", {"skill": "simo-dev:mr-followup"}),
+    ]:
+        ft.append_event(ft.task_file(child), {**ft.build_event(etype, child, "sid9", fields), "ts": ts})
+    models = fd.build(ft.telemetry_dir(), now=datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc))
     by_id = {m["id"]: m for m in models}
     assert set(by_id) == {"20260105T1000-sid1", child}  # no untracked run of sid9
     m = by_id[child]
@@ -1159,9 +1278,7 @@ def test_a_task_without_intake_path_shows_a_dash(env):
     out = env / "dash.html"
     assert fd.main(["--out", str(out), "--task", "T1"]) == 0
     page = out.read_text(encoding="utf-8")
-    assert ">intake</th>" in page
-    assert "<td>—</td></tr>" in page
-    assert 'value="intake"' in page and 'data-intake="—"' in page
+    assert "intake —" in page
 
 
 def test_session_rows_keep_the_header_column_count(env):
@@ -1224,8 +1341,57 @@ def test_charts_render_one_grid_per_period_of_task_start():
     recent = _model("T2", "b", 3000, "2026-02-25T10:00:00Z")
     page = fd.charts([old, recent], now)
     grids = dict(part.split('"', 1) for part in page.split('<div class="charts" data-days="')[1:])
-    assert list(grids) == ["0", "7", "30", "90"]
+    assert list(grids) == ["0", "1", "7", "14", "30", "90", "180", "365"]
     assert '<div class="charts" data-days="0">' in page and '<div class="charts" data-days="7" hidden>' in page
     assert "2026-01-05" in grids["0"] and "2026-01-05" in grids["90"]
     assert "2026-01-05" not in grids["7"] and "2026-01-05" not in grids["30"] and "2026-02-25" in grids["7"]
-    assert '<select id="chart-period" hidden' in page and '<option value="30">started in the last 30 days</option>' in page
+    assert "chart-period" not in page
+
+
+def test_one_period_select_drives_every_view():
+    now = fd._ts("2026-03-01T00:00:00Z")
+    old = _model("T1", "old task", 1000, "2026-01-05T10:00:00Z")
+    recent = _model("T2", "recent task", 3000, "2026-02-25T10:00:00Z")
+    old["steps"] = [{"skill": "simo-dev:old-step", "start": old["start"], "end": old["end"], "tokens": old["total"],
+                     "cost_split": old["cost_split"], "cost": old["cost"]}]
+    page = fd._views([old, recent], "", now)
+    select = page.split('<select id="period"', 1)[1].split("</select>", 1)[0]
+    assert [o.split('"', 1)[0] for o in select.split('<option value="')[1:]] == ["0", "1", "7", "14", "30", "90", "180", "365"]
+    assert '<option value="1">started in the last day</option>' in select and '<option value="0">any time</option>' in select
+    panes = dict(part.split('"', 1) for part in page.split('<div class="period" data-days="')[1:])
+    strip = dict(part.split('"', 1) for part in page.split('<div class="period strip" data-days="')[1:])
+    assert list(panes) == list(strip) == ["0", "1", "7", "14", "30", "90", "180", "365"]
+    assert "<b>2</b><span>tasks" in strip["0"] and "<b>1</b><span>tasks" in strip["7"] and "<b>0</b><span>tasks" in strip["1"]
+    assert "old-step" in panes["0"] and "old-step" in panes["90"] and "old-step" not in panes["30"]
+    assert '<div class="period" data-days="0">' in page and '<div class="period" data-days="30" hidden>' in page
+    assert f'data-start="{int(recent["start"].timestamp())}"' in fd.overview([old, recent])
+    assert 'data-now="' in fd.render_html([old, recent], now)
+    assert "getElementById('period')" in fd.SCRIPT and "dataset.start" in fd.SCRIPT
+
+
+LITE_ROWS = [
+    ("2026-01-05T10:00:00Z", "step_start", {"skill": "simo-dev:task-intake-lite"}),
+    ("2026-01-05T10:00:00Z", "task_bound", {"variant": "lite"}),
+    ("2026-01-05T10:05:00Z", "task_bound", {"ticket": "", "branch": "fix/example", "repo": "example-repo"}),
+    ("2026-01-05T10:30:00Z", "outcome", {"result": "merged"}),
+]
+
+
+def test_a_lite_task_shows_lite_as_its_intake_path(env):
+    _events("T1", LITE_ROWS)
+    model = fd.build_task("T1", fd.load_tasks(ft.telemetry_dir())[0][1])
+    assert model["intake"] == "lite"
+    out = env / "dash.html"
+    assert fd.main(["--out", str(out), "--task", "T1"]) == 0
+    assert "intake lite" in out.read_text(encoding="utf-8")
+
+
+def test_orphans_skip_the_lite_intake_line_written_before_start(env):
+    _events("20260105T1000-sid1", LITE_ROWS)
+    directory = ft.telemetry_dir()
+    _write(directory / "session-sid1.jsonl", [
+        {"ts": "2026-01-05T09:59:57Z", "type": "step_start", "task": "", "session": "sid1", "skill": "simo-dev:task-intake-lite"},
+        {"ts": "2026-01-05T09:59:58Z", "type": "step_start", "task": "", "session": "sid1", "skill": "simo-dev:task-intake"}])
+    tasks = fd.load_tasks(directory)
+    # a full intake line is absorbed only by a full intake start, a lite one only by a lite start
+    assert [o["skill"] for o in fd.load_orphans(directory, tasks)] == ["simo-dev:task-intake"]

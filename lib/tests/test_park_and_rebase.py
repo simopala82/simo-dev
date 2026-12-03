@@ -533,7 +533,7 @@ def test_restore_rewinds_mtimes_even_when_staged_is_corrupt(repo, capsys):
     rewind. Bind it one level wrong -- as an `else` around the rest of the function, or by
     folding the rewind into the `if` -- and a corrupt `staged` silently costs the mtime
     rewind too, which is the thing that keeps an untouched file from reading as edited to
-    lib/review_marker.py. Neither branch's own tests cover the pair.
+    an mtime check. Neither branch's own tests cover the pair.
     """
     (repo / "w.txt").write_text("pending-unstaged\n")
     assert par.cmd_park(_args(repo)) == 0
@@ -928,11 +928,11 @@ def test_park_records_the_pre_park_times_of_every_parked_path(repo):
 
 
 def test_restore_gives_back_the_pre_park_mtime_at_identical_content(repo):
-    """A rebase rewrites every parked file, so the pre-flight read an untouched file as edited.
+    """A rebase rewrites every parked file, so an mtime check read an untouched file as edited.
 
-    lib/review_marker.py decides coverage by comparing each file's mtime against the review
-    record's epoch. Before this, the rc 1 recovery of the base-freshness guard cost a full
-    review loop that only reconfirmed byte-identical content (observed 2026-08-18).
+    The retired review record compared each file's mtime against its epoch. Before this, the
+    rc 1 recovery of the base-freshness guard cost a full review loop that only reconfirmed
+    byte-identical content (observed 2026-08-18).
     """
     (repo / "w.txt").write_text("pending-unstaged\n")
     before = (repo / "w.txt").stat().st_mtime_ns

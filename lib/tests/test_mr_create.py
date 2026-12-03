@@ -1,4 +1,4 @@
-"""lib/mr_create.py: simo-dev:commit step 7 (prepare, body) and step 9 (create, transition), plus mrtmp.
+"""lib/mr_create.py: prepare, body, create, transition and mrtmp (task-intake phase 8).
 
 Every case and stop of commit SKILL.md steps 7 and 9 at 64fb8699 is ported here before the script
 existed. It replaces test_commit_mr_assignee.py, test_commit_mr_draft_decision.py and
@@ -19,9 +19,7 @@ from pathlib import Path
 import pytest
 
 LIB = Path(__file__).resolve().parent.parent
-PLUGIN = LIB.parent
 SCRIPT = LIB / "mr_create.py"
-DETECT = PLUGIN / "skills" / "mr-followup" / "lib" / "detect_remote.py"
 FORGES = {"gitlab": "git@gitlab.example.com:g/r.git", "github": "git@github.com:o/r.git"}
 GITLAB_URL = "https://gitlab.example.com/g/r/-/merge_requests/7"
 GITHUB_URL = "https://github.com/o/r/pull/7"
@@ -187,18 +185,12 @@ class Repo:
         root = self.tmp / "plugin"
         if not root.exists():
             shutil.copytree(LIB, root / "lib", ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache"))
-            (root / "skills" / "mr-followup" / "lib").mkdir(parents=True)
-            shutil.copy2(DETECT, root / "skills" / "mr-followup" / "lib" / "detect_remote.py")
         (root / "lib" / name).write_text(body)
         self.script = root / "lib" / "mr_create.py"
 
     def tracker(self, prefix, field, value):
         subprocess.run([sys.executable, str(LIB / "tracker_config.py"), "set", prefix, field, value],
                        env=self.env, check=True, capture_output=True)
-
-    def ledger(self, cmd, *args):
-        return subprocess.run([sys.executable, str(LIB / "also_fixed_ledger.py"), cmd, "--repo", str(self.work), *args],
-                              env=self.env, check=True, capture_output=True, text=True).stdout
 
     def transition_stub(self, rc=0):
         log = self.tmp / "transition.log"
@@ -520,22 +512,6 @@ def test_body_fills_a_missing_title_from_head(repo, title):
     assert (m / "mr_body.md").read_text().startswith("### Impact & value")
 
 
-def test_body_appends_the_also_fixed_section(repo):
-    repo.ledger("add", "lib/x.py: tidy")
-    m = repo.write_mrtmp(title=None, body=None)
-    rc, _, p = repo.run("body")
-    assert rc == 0, p.stdout + p.stderr
-    assert "### Also fixed" in (m / "mr_body.md").read_text()
-
-
-def test_body_ledger_failure_warns(repo):
-    repo.stub_lib("also_fixed_ledger.py", py_stub(1, err="boom\n"))
-    m = repo.write_mrtmp(title=None, body=None)
-    rc, out, _ = repo.run("body")
-    assert rc == 0 and any(w.startswith("LEDGER_FAILED rc=1") for w in out["warning"])
-    assert (m / "mr_body.md").exists()
-
-
 def test_body_appends_the_ticket_line(repo):
     repo.tracker("PROJ", "pr_body_ticket_line", "Closes #{number}")
     m = repo.write_mrtmp(title=None, body=None, key="PROJ-12")
@@ -763,18 +739,16 @@ def test_failed_create_call_never_retries_or_verifies(repo, forge):
     assert not log.exists()
 
 
-def test_success_records_event_clears_ledger_and_transitions(repo):
+def test_success_records_event_and_transitions(repo):
     tlog = repo.tmp / "telemetry.log"
     repo.stub_lib("flow_telemetry.py", py_stub(0, out="event: gate -> x\n", log=tlog))
     log = repo.transition_stub()
-    repo.ledger("add", "lib/x.py: tidy")
     repo.write_mrtmp(key="PROJ-12")
     rc, out, p = repo.run("create")
     assert rc == 0, p.stdout + p.stderr
     assert tlog.read_text().split() == ["event", "--type", "gate", "--cwd", str(repo.work),
                                         "--field", "skill=simo-dev:commit", "--field", "gate=mr_created",
                                         "--field", "answer=created"]
-    assert repo.ledger("section") == ""
     assert log.read_text().split() == ["PROJ-12", "CodeReview", "--leaf-only", "--sync-parent", "--clear-blocked"]
     assert out["transition"] == "PROJ-12 -> CodeReview"
 
@@ -799,13 +773,6 @@ def test_telemetry_failure_only_warns(repo):
     repo.write_mrtmp()
     rc, out, _ = repo.run("create")
     assert rc == 0 and any(w.startswith("flow_telemetry.py event failed (rc 2") for w in out["warning"])
-
-
-def test_ledger_clear_failure_only_warns(repo):
-    repo.stub_lib("also_fixed_ledger.py", py_stub(1, err="boom\n"))
-    repo.write_mrtmp()
-    rc, out, _ = repo.run("create")
-    assert rc == 0 and any(w.startswith("LEDGER_FAILED rc=1") for w in out["warning"])
 
 
 # --- transition ---------------------------------------------------------------------------------

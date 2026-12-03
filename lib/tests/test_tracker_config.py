@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 LIB = Path(__file__).parent.parent / "tracker_config.py"
 
 spec = importlib.util.spec_from_file_location("tracker_config", LIB)
@@ -233,18 +235,6 @@ def test_link_cmd_roundtrip(tmp_path):
     assert tc.get_field("CUS", "link_cmd", path) == "python3 /x/jira_link.py"
 
 
-def test_next_subtask_cmd_roundtrip(tmp_path, capsys):
-    path = tmp_path / "tracker.json"
-    assert tc.main(["set", "PROJ", "next_subtask_cmd", "python3 /x/jira_next_subtask.py", "--config", str(path)]) == 0
-    assert tc.main(["get", "PROJ", "next_subtask_cmd", "--config", str(path)]) == 0
-    assert capsys.readouterr().out == "python3 /x/jira_next_subtask.py"
-
-
-def test_next_subtask_cmd_unconfigured_run_is_silent_noop(tmp_path, capfd):
-    assert tc.main(["run", "--config", str(tmp_path / "none.json"), "PROJ", "next_subtask_cmd", "PROJ-2", "--resolved-at", "Done"]) == 0
-    assert capfd.readouterr().out == ""
-
-
 def test_assign_cmd_roundtrip(tmp_path, capsys):
     path = tmp_path / "tracker.json"
     assert tc.main(["set", "CUS", "assign_cmd", "python3 /x/jira_assign.py", "--config", str(path)]) == 0
@@ -259,11 +249,11 @@ def test_requirements_review_cmd_roundtrip(tmp_path, capsys):
     assert capsys.readouterr().out == "python3 /x/jira_requirements_review.py"
 
 
-def test_post_merge_state_no_deploy_roundtrip(tmp_path, capsys):
-    path = tmp_path / "tracker.json"
-    assert tc.main(["set", "CUS", "post_merge_state_no_deploy", "Done", "--config", str(path)]) == 0
-    assert tc.main(["get", "CUS", "post_merge_state_no_deploy", "--config", str(path)]) == 0
-    assert capsys.readouterr().out == "Done"
+@pytest.mark.parametrize("field", ["post_merge_state_no_deploy", "next_subtask_cmd"])
+def test_the_retired_full_flow_fields_are_refused(tmp_path, field):
+    with pytest.raises(SystemExit) as exc:
+        tc.main(["get", "CUS", field, "--config", str(tmp_path / "tracker.json")])
+    assert exc.value.code == 2
 
 
 def test_browse_url_roundtrips_through_the_cli(tmp_path, capsys):

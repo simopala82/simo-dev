@@ -4,14 +4,13 @@
 # ///
 """Detect whether a plan added on this branch declares `**MR draft:** yes`.
 
-`lib/mr_create.py prepare` (`simo-dev:commit` step 7) reads this, together with its
-own `--draft` arg, to decide whether `create` (step 9) opens the MR/PR as Draft. Only plan files the branch
+`lib/mr_create.py prepare` reads this, together with its own `--draft` arg, to decide
+whether `create` opens the MR/PR as Draft. Only plan files the branch
 itself adds (`origin/<target>...HEAD`, `docs/plans/*.md`) count, read from
 HEAD rather than the working tree, so a plan already on the base never turns
-a later, unrelated MR into a Draft -- not even when the branch edits it (a
-plan-drift resync does) -- and the answer matches what the MR will actually
-carry. Works with or without a ticket key in the plan
-name, unlike check_deploy_required.py's key-anchored lookup.
+a later, unrelated MR into a Draft -- not even when the branch edits it --
+and the answer matches what the MR will actually
+carry. Works with or without a ticket key in the plan name.
 
 Usage:
     check_mr_draft.py --repo PATH --target BRANCH

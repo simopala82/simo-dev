@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # ///
 """Direct unit tests for detect_remote.py -- Python port of detect_remote.sh (OSS
-migration step 7c), in the same direct-import style as hooks/tests/test_git_match.py.
+migration step 7c), imported directly.
 Ported from the bash predecessor's own hand-rolled suite,
 skills/mr-followup/lib/test_detect_remote.sh (never wired to pytest)."""
 import importlib.util
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-MODULE = Path(__file__).resolve().parents[2] / "skills" / "mr-followup" / "lib" / "detect_remote.py"
+MODULE = Path(__file__).resolve().parents[1] / "detect_remote.py"
 spec = importlib.util.spec_from_file_location("detect_remote", MODULE)
 detect_remote = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(detect_remote)

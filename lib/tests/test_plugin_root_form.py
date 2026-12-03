@@ -28,11 +28,9 @@ is ordered too; assertion 2 strips the prelude rather than skipping its line, so
 spelling beside a correct prelude is still caught. Both were constructed and confirmed to fail.
 
 Prose is out of scope by construction: the fence is the boundary, not a judgment. Inline
-prose sites carry a per-file convention sentence instead. Four sites observed spelling the prelude
-out at the site rather than relying on that sentence: the two `derive_ticket_key.py` calls and
-`skills/afk/SKILL.md`'s `afk_state.py stop`, whose rc the caller absorbs (rc 2 with empty stdout,
-read as "no JIRA" or as "no tombstone written"), and `skills/afk/lib/wake-park.md`, which has one
-site and folds the binding into its sentence rather than adding a convention line and a fence.
+prose sites carry a per-file convention sentence instead. Sites observed spelling the prelude
+out at the site rather than relying on that sentence: the `derive_ticket_key.py` calls, whose rc
+the caller absorbs (rc 2 with empty stdout, read as "no JIRA").
 
 The prelude is NOT `set -u` safe: under `set -u` the bare token aborts the shell before the
 `[ -d ]` fallback runs (measured 2026-08-20, bash and zsh, rc 1). It must therefore precede
@@ -174,8 +172,8 @@ USES_ROOT = re.compile(r"\$R(?![A-Za-z0-9_])|\$\{#?R\b")
 def test_code_regions_bind_the_root_before_using_it():
     """Order matters, not mere presence: a binding below the first use leaves R unbound at the use.
 
-    That ordering is load-bearing — `skills/mr-followup/SKILL.md` keeps a comment demanding the
-    binding stay above its `source`, and prose alone cannot gate it.
+    That ordering is load-bearing (the retired mr-followup skill kept a comment demanding the
+    binding stay above its `source`), and prose alone cannot gate it.
     """
     offenders = []
     for path in _scanned_files():

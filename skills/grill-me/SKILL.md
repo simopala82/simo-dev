@@ -23,15 +23,13 @@ While grilling, capture domain knowledge as it crystallizes — do not batch:
 - **Sharpen fuzzy terms.** When the user uses a vague/overloaded term, propose a precise canonical term, then write it into `CONTEXT.md` (repo root, or the context dir if a `CONTEXT-MAP.md` exists). `CONTEXT.md` is a glossary only — zero implementation detail. `CONTEXT.md` missing in this repo → ask once "Create `CONTEXT.md`?" before the first write; approved → create, every later term in this or a future session writes straight in, no gate.
 - **Offer an ADR sparingly.** Only when all three hold: hard to reverse + surprising without context + the result of a real trade-off. Write it under `docs/adr/NNNN-<slug>.md`. If any of the three is missing, skip it. `docs/adr/` missing in this repo → same shape: ask once before the first ADR, approved → create the directory + `0001-<slug>.md`, every later ADR writes straight in.
 
-Both create-gates are the same policy `skills/commit/lib/knowledge-harvest.md`'s home-selection gate uses for the harvest step — cross-reference, don't re-describe, so the two never drift apart again.
-
 ## Design mode
 
-For open scope / architecture-level work (task-intake 4b-bis escalation, or on request).
+For open scope / architecture-level work (task-intake phase 3 escalation, or on request).
 
 **Hard gate: no implementation skill, code, or scaffolding until a written design is presented AND the user approves it — and, when step 5 below builds a mockup, until that mockup is approved too. "Too simple to need a design" is not an exemption — the design may be a few sentences, but it must be presented and approved.**
 
-1. **Explore context** — files, docs, recent commits, and (on a standalone/on-request invocation not escalated from `task-intake`) `~/.claude/reference/` filenames matching any external service/product named in the task — before asking anything. Describe facts, never paste literal secrets (passwords, tokens, keys) that some reference files inline (e.g. `local-services.md`) — step 7 below commits this into a spec file.
+1. **Explore context** — files, docs, recent commits, and `~/.claude/reference/` filenames matching any external service/product named in the task — before asking anything. Describe facts, never paste literal secrets (passwords, tokens, keys) that some reference files inline (e.g. `local-services.md`) — step 7 below commits this into a spec file.
 2. **Scope check** — if the request spans multiple independent subsystems, flag it immediately and decompose: each sub-project gets its own design → plan cycle; grill the first one.
 3. **Grill** per the rules above (purpose, constraints, success criteria).
 4. **Propose 2-3 approaches** with trade-offs; lead with your recommendation and why.
@@ -43,10 +41,10 @@ For open scope / architecture-level work (task-intake 4b-bis escalation, or on r
 ## Output
 
 
-**Escalated from `simo-dev:task-intake`** (its `deep-dive`): hand the decisions or the approved spec back to task-intake and never invoke `simo-dev:plan-write` here — task-intake's step 7 puts them in the plan brief and dispatches the writer subagent, so the plan gets one critique and one gate.
+**Escalated from `simo-dev:task-intake`** (its phase 3 offer): hand the decisions or the approved spec back; task-intake makes them its direction and goes on to its phase 4, so write no plan here. It creates its worktree only in its phase 5, after this: end by listing every file written here (spec, mockup, `CONTEXT.md`, ADRs) with the line "carry these into the phase-5 worktree before implementing". When that worktree is not the checkout they were written in, carry them per task-intake's `lib/carry.md` (never `mv`: a modified tracked file would leave a deletion behind).
 
-**Standalone run** (not escalated): no plan here — `simo-dev:plan-write` holds only the writer subagent's rules and has no gate of its own. End with the outcome and the next step:
+**Standalone run** (not escalated): no plan here. End with the outcome and the next step:
 - **Decisions mode:** the resolved decisions as a numbered list, each with the rejected alternative and why in one line.
 - **Design mode:** the approved spec's path (and the mockup's). Never an implementation skill next.
 
-Then tell the user that `/simo-dev:task-intake` plans it, with that list or the spec path as its prompt: its direction gate re-checks the outcome against the code, and its step 7 carries it into the plan brief.
+Then tell the user that `/simo-dev:task-intake` takes it from there, with that list or the spec path as its prompt: its direction gate re-checks the outcome against the code, and its phase 4 plans it.

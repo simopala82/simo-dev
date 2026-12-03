@@ -19,9 +19,8 @@ Usage:
     tracker_config.py ticket-line <KEY> [--config PATH]
 
 FIELD is one of: fetch_skill, transition_cmd, create_skill,
-supports_subtasks, post_merge_state, post_merge_state_no_deploy, scope_fetch_cmd, comment_cmd,
-link_cmd, assign_cmd, requirements_review_cmd, next_subtask_cmd,
-pr_body_ticket_line, browse_url.
+supports_subtasks, post_merge_state, scope_fetch_cmd, comment_cmd,
+link_cmd, assign_cmd, requirements_review_cmd, pr_body_ticket_line, browse_url.
 
 browse_url is a template, not a command: the web page of one ticket, with
 `{key}` (the full key), `{number}` (the digits after its last dash) and
@@ -37,7 +36,7 @@ its last dash) and prints the result wrapped in a blank line, ready to append
 to an MR/PR body. Typical value for a tracker backed by the same repo's
 GitHub/GitLab issues: "Closes #{number}", so the forge closes the issue on
 merge. Unconfigured, an empty KEY, or a KEY not ending in -<digits> -> prints
-nothing. lib/mr_create.py body (simo-dev:commit step 7) is the only caller of ticket-line.
+nothing. lib/mr_create.py body (task-intake phase 8) is the only caller of ticket-line.
 
 scope_fetch_cmd is invoked as `<CMD> <key> <comments>` and must print plain
 text ticket-view output to stdout; jira_scope.py is the sole consumer. A
@@ -47,9 +46,8 @@ like unconfigured: no fetch, no error).
 comment_cmd is invoked as `<CMD> <key> <body-file>` and must post the
 UTF-8 text in <body-file> as one ticket comment, exiting 0 on success.
 lib/post_tracker_comment.py is the sole consumer — every gate-output
-comment the dev flow posts (direction, plan, tests performed,
-implementation summary, and the verification notes posted at MR open,
-skills/commit/lib/verification-notes.md) routes through it. Body always on a file, never a positional
+comment task-intake posts (Direction, Plan, What to test) routes
+through it. Body always on a file, never a positional
 arg or heredoc: a positional/heredoc body hung the `jira` CLI 15+
 minutes with no output (observed 2026-08-25). jira_comment.py (not shipped
 in the published plugin) implements this contract for JIRA — configure with:
@@ -65,7 +63,7 @@ pattern.
 link_cmd is invoked as `<CMD> <blocked-key> <blocker-key>` and must create a
 "<blocked-key> is blocked by <blocker-key>" link between the two issues,
 exiting 0 on success (already linked counts as success — idempotent, not an
-error). simo-dev:task-intake step 2.5 is the sole consumer — recording a
+error). task-intake's lib/split.md is the sole consumer — recording a
 dependency between sub-tasks split from the same umbrella (or between a
 sub-task and an already-known external blocker), best-effort like
 transition_cmd. jira_link.py (not shipped in the published plugin) implements
@@ -78,8 +76,8 @@ Same source-working-tree-path rule as comment_cmd above.
 assign_cmd is invoked as `<CMD> <key>` (a single ticket key, no other args) and
 must assign the ticket to whatever user the configured command itself resolves
 as "current", exiting 0 on success (already assigned to that user counts as
-success — idempotent, not an error). simo-dev:task-intake step 5.6 is the sole
-consumer, best-effort like transition_cmd. jira_assign.py (not shipped in the
+success — idempotent, not an error). task-intake phase 3 (and its
+lib/resume.md) is the sole consumer, best-effort like transition_cmd. jira_assign.py (not shipped in the
 published plugin) implements this contract for JIRA — configure with:
 
     tracker_config.py set <PREFIX> assign_cmd "python3 <path to jira_assign.py>"
@@ -92,39 +90,11 @@ into the ticket (mechanism left to that command) and exit 0 on success. When
 the ticket already carries a block written by a previous run, the command must
 leave it untouched and exit 4, unless --replace is given.
 lib/post_requirements_review.py is the sole consumer, reached from
-simo-dev:task-intake step 4.5 (ticket mode, key known immediately) and step
-5.5 (prompt mode, key resolved later). jira_requirements_review.py (not shipped
+task-intake phase 3 (also for a sub-task lib/split.md picks). jira_requirements_review.py (not shipped
 in the published plugin) implements this contract for JIRA by appending a block
 to the ticket description, never touching the author's text — configure with:
 
     tracker_config.py set <PREFIX> requirements_review_cmd "python3 <path to jira_requirements_review.py>"
-
-Same source-working-tree-path rule as the fields above it.
-
-next_subtask_cmd is invoked as `<CMD> <leaf-key> [--resolved-at <state>]` and
-prints one JSON line, exiting 0 on success; empty stdout means nothing to
-propose:
-
-    {"parent": str|null, "parent_status": str|null, "parent_complete": bool,
-     "ready": [{"key", "summary", "status", "components"}],
-     "pending": [{"key", "summary", "status", "reason"}]}
-
-`parent` is the leaf's umbrella (null when the leaf has no parent, or its
-parent has no sub-tasks). A sibling (never the leaf itself) is `ready` when it
-has not started (Backlog/Refinement/To Do-class states), is unassigned or
-assigned to the current user (matched by a stable user id, never by email),
-and every "is blocked by" blocker is Closed or at/past --resolved-at (default
-Done). Otherwise it is `pending`, `reason` = the first of `started`,
-`assigned-to-other`, `blocked-by:<KEY>[,<KEY>...]`. Done and Closed siblings,
-and siblings whose state is outside the binding's known states (or that cannot
-be read), appear in neither list. `parent_complete` = at least one non-Closed
-sub-task exists and every one has a known state at/past Done: an unknown or
-unreadable one keeps it false, fail-safe, since it may still be in work.
-simo-dev:mr-followup step 8.6 is the sole consumer.
-jira_next_subtask.py (not shipped in the published plugin) implements this
-contract for JIRA — configure with:
-
-    tracker_config.py set <PREFIX> next_subtask_cmd "python3 <path to jira_next_subtask.py>"
 
 Same source-working-tree-path rule as the fields above it.
 
@@ -178,13 +148,11 @@ FIELDS = (
     "create_skill",
     "supports_subtasks",
     "post_merge_state",
-    "post_merge_state_no_deploy",
     "scope_fetch_cmd",
     "comment_cmd",
     "link_cmd",
     "assign_cmd",
     "requirements_review_cmd",
-    "next_subtask_cmd",
     "pr_body_ticket_line",
     "browse_url",
 )

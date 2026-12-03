@@ -54,9 +54,9 @@ this way — there are no bash hook self-tests left to run separately, and the
   for a skill that dispatches a background agent, that's a start signal, not
   a completion signal.
 - A `settings.json` `if`-condition on a Bash command fails **open** (lets the
-  hook run) on any command it can't parse as "simple" — see
-  `hooks/mr_followup_remind.py`'s module docstring for the incident this
-  caused (it fired after every `ls`/`rg`/`git rev-parse` before the fix).
+  hook run) on any command it can't parse as "simple" (a push reminder
+  hook, since retired, fired after every `ls`/`rg`/`git rev-parse` before
+  the fix).
   Hooks in this repo self-gate by parsing `tool_input.command` directly in
   their own Python code instead of relying on `settings.json`'s `if` for
   filtering.

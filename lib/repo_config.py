@@ -19,8 +19,8 @@ Usage:
 
 FIELD is one of: release_skill.
 
-release_skill is a skill name; simo-dev:mr-followup step 8.7 (post-merge)
-invokes it with the Skill tool and args exactly `post-merge`. Sole consumer.
+release_skill is a skill name; simo-dev:task-intake phase 11 invokes it
+with the Skill tool and args exactly `post-merge`. The only consumer.
 
 `get` resolves PATH (any checkout or worktree of the repo) to its repo-id
 and prints the field's value, or nothing when unset; exit 0 either way.

@@ -33,13 +33,12 @@ Usage:
 --repo defaults to cwd (pass the worktree abs path -- the Bash cwd does not
 follow a worktree). --base defaults to the remote default branch
 (git symbolic-ref refs/remotes/origin/HEAD). --no-fetch skips the
-`git fetch origin <base>`, for a caller that has just fetched origin itself
-(the base_freshness_warn.py hook, which runs under a short timeout).
+`git fetch origin <base>`, for a caller that has just fetched origin itself.
 
 --files and --plan-files (mutually exclusive) REPLACE the working-tree scan
 with an explicit file list, for callers that run before the branch has any
-real changes to compare -- a task-intake gate, or the base_freshness_warn.py
-hook -- where the working tree holds only the plan file and a bare
+real changes to compare -- e.g. task-intake's plan-file check (lib/plan-file.md)
+-- where the working tree holds only the plan file and a bare
 working-tree scan would always report a false "safe". --plan-files derives
 the list from every `**Files:**` bullet across docs/plans/*.md under --repo,
 except a path carrying a placeholder (`<P>/...`, `$P/...`): that one is
@@ -154,7 +153,7 @@ def _strip_fences(text: str) -> str:
 def files_from_plan(text: str) -> set[str]:
     """Extract declared target paths from a plan's `**Files:**` bullets.
 
-    Matches simo-dev:plan-write's documented format: `- Create/Modify/Test:
+    Matches task-intake's plan-file format (lib/plan-file.md): `- Create/Modify/Test:
     \\`path\\``, optionally with a trailing `:123-145` line range inside the
     backticks. A subsequent `` at `<anchor>` `` token (the prose-target form)
     is a second, separate backtick pair on the same line and this regex only
@@ -219,7 +218,7 @@ def analyze(repo: str, base: str, files: list[str] | None = None) -> tuple[bool,
     """Return (base_advanced, overlapping_files).
 
     files, when given (even an empty list), REPLACES the working-tree scan
-    entirely -- at a task-intake gate the worktree holds only the plan file,
+    entirely -- at a plan gate the worktree holds only the plan file,
     which is not the relevant intent signal; the plan's declared file list is.
     """
     origin_base = f"origin/{base}"

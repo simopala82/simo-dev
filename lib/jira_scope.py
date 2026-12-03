@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch ticket scope text for dev-mr-review, via the tracker adapter.
+"""Fetch ticket scope text for the MR context (build_mr_ctx.py), via the tracker adapter.
 
 Never raises and never exits non-zero on a *fetch* problem: prints empty stdout on
 any failure (no key, no scope_fetch_cmd configured for the prefix, the prefix

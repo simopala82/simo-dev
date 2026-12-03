@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "simo-dev",
-      "description": "Personal end-to-end dev flow: intake, review-loop, commit, MR follow-up.",
+      "description": "Personal end-to-end dev flow: intake, plan, review, MR, follow-up, merge, tracking.",
       "source": {
         "source": "url",
         "url": "https://github.com/simopala82/simo-dev.git",

@@ -41,14 +41,14 @@ shape, green. Assertion 3 catches the two specific claims that actually caused
 trouble, not the general shape.
 
 Nor is `SURFACES` every place the rule is stated. `CONTEXT.md`'s glossary and the
-`--normalize-presentation` parentheticals in `lib/mr_create.py`'s docstring (commit's) and
-`skills/mr-review/SKILL.md` are out because they describe what the normalizer does,
-or define a term — they do not tell an author how to write a label. NOT because
-they go unread by a model: this repo's own glossary calls a rendered `SKILL.md` a
-model-fed surface, and `docs/agents/domain.md` has the skills read `CONTEXT.md`
-before exploring. The criterion is what the text is for, and it stays checkable —
-both `SKILL.md` parentheticals name `#quot;` yet carry no prohibition, so listing
-them here would fail assertion 2 rather than strengthen anything.
+`--normalize-presentation` parenthetical in `lib/mr_create.py`'s docstring (commit's) are out
+because they describe what the normalizer does, or define a term — they do not tell an author
+how to write a label. NOT because they go unread by a model: this repo's own glossary calls a
+rendered `SKILL.md` a model-fed surface, and `docs/agents/domain.md` has the skills read
+`CONTEXT.md` before exploring. The criterion is what the text is for, and it stays checkable —
+such a parenthetical names `#quot;` yet carries no prohibition, so listing it here would fail
+assertion 2 rather than strengthen anything. (The retired `mr-review` skill and its
+`findings.json` schema were surfaces here until their removal on 2026-12-02.)
 
 And nothing pins the schemas to each other — only `test_mermaid_prompt_bullets_match`
 pins a pair.
@@ -59,7 +59,6 @@ from pathlib import Path
 import pytest
 
 LIB = Path(__file__).parent.parent
-PLUGIN = LIB.parent
 
 spec = importlib.util.spec_from_file_location("mr_presentation", LIB / "mr_presentation.py")
 mr_presentation = importlib.util.module_from_spec(spec)
@@ -71,8 +70,6 @@ SURFACES = (
     LIB / "prompts" / "mr_presentation_create.txt",
     LIB / "prompts" / "mr_presentation_review.txt",
     LIB / "schemas" / "mr_presentation.json",
-    LIB / "schemas" / "findings.json",
-    PLUGIN / "skills" / "mr-review" / "lib" / "findings-prompt.md",
 )
 
 PROHIBITION_MARKER = "NEVER HTML entities"

@@ -2,17 +2,15 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-r"""simo-dev:mr-followup step 1 (detect), step 6's guards (review-gate), step 7 item 6 (push).
+r"""MR follow-up helpers of simo-dev:task-intake phase 9: detect the MR/PR, push a fix round.
 
-  mr_followup.py detect      --repo W [--view-only] [--number N]
-  mr_followup.py review-gate --repo W --base B [--round1 --session S]
-  mr_followup.py push        --repo W --forge gitlab|github --iteration N
+  mr_followup.py detect --repo W [--number N]
+  mr_followup.py push   --repo W --forge gitlab|github --iteration N
 
 Stdout is `key: value` lines only (`note:`, `warning:`, `ahead:`, `drops:`, `candidate:` repeat);
 sibling scripts' and forge CLIs' stderr passes through. --repo: as lib/mr_create.py (an absolute
 worktree toplevel on a branch, else STOP before git or the forge is asked). Shared with that script:
-repo/branch resolution, forge detection, the MR/PR view, the CodeReview transition and the
-local-base-ahead check. Every glab/gh call runs with cwd=W and no -R (mr_create.py docstring).
+repo/branch resolution, forge detection, the MR/PR view and the CodeReview transition. Every glab/gh call runs with cwd=W and no -R (mr_create.py docstring).
 
 detect  rc 0 done; 1 STOP; 2 bad args (also python's rc when the plugin root was unbound and this
         file cannot be opened: re-issue the block); 3 ASK; 4 STOP: no MR/PR (nothing to follow up).
@@ -43,18 +41,7 @@ detect  rc 0 done; 1 STOP; 2 bad args (also python's rc when the plugin root was
   5. Unless `open: no`: `git fetch origin --prune`, stack_record.py check --base <base>. rc 0 ->
      record --target <base> (refreshes the fork point; clears the record when <base> is the default
      branch), `stack: ok`; rc 1 -> its `rebase:`/`drops:` lines, `stack: parent-merged` (the caller
-     asks before rebasing, lib/parent-merged.md); other rc -> `warning:`, `stack: unverified`.
-  --view-only (the Merge entry, lib/merge-entry.md) stops after 3: no transition, no stack check.
-
-review-gate  rc 0 done; 1 STOP; 2 bad args.
-  `git fetch origin <B>` (failure warns), then the local-base-ahead check of mr_create.py prepare:
-  local refs/heads/<B> an ancestor of HEAD with commits not on origin/<B> -> `ahead:` lines + STOP,
-  no bypass. No local <B> -> safe (nothing local to be ahead). Then `local_review:`: `dispatch`
-  without --round1; with it, the review-record check of commit step 1 on the branch diff:
-  `git diff -z --name-only --diff-filter=d origin/<B>...HEAD` (deleted paths have no mtime, and
-  once committed review_marker.py no longer sees them as deletions) -> review_marker.py check
-  --session S --files ... -> `skip (covered by review-loop)` on rc 0, else `dispatch (<why>)`:
-  listing failed, no file left (an all-deletions diff), or the check's rc; its stdout becomes `note:`.
+     asks before rebasing); other rc -> `warning:`, `stack: unverified`.
 
 push  rc 0 pushed; 1 STOP MR/PR not open; 2 STOP the guard never ran or never answered (also bad
       args, or this file unreachable); 3 STOP the guard answered "could not verify"; 4 STOP push rejected.
@@ -69,7 +56,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 
@@ -182,7 +168,7 @@ def stack(repo: str, base: str) -> None:
     put("stack", "ok")
 
 
-def detect(repo: str, branch: str, view_only: bool, number: str) -> int:
+def detect(repo: str, branch: str, number: str) -> int:
     found = mc.detect_remote(repo)
     if not found:
         raise Stop("could not detect the forge from origin (detect_remote stderr above)")
@@ -222,44 +208,11 @@ def detect(repo: str, branch: str, view_only: bool, number: str) -> int:
         put("warning", f"PR #{view['number']} for branch '{branch}' is in state '{view['state']}' (expected 'OPEN').")
         is_open = "no"
     put("open", is_open)
-    if view_only:
-        return 0
     mc.codereview(mc.sib("derive_ticket_key.py", branch, "--cwd", repo).stdout.strip())
     if is_open == "no":
         put("stack", "skipped (MR not open)")
     else:
         stack(repo, view["base"])
-    return 0
-
-
-def review_gate(repo: str, base: str, round1: bool, session: str) -> int:
-    if mc.git(repo, "fetch", "origin", base).returncode != 0:
-        put("warning", f"git fetch origin {base} failed — origin/{base} may be stale (continuing)")
-    ahead = mc.local_base_ahead(repo, base)
-    if ahead:
-        for line in ahead:
-            put("ahead", line)
-        raise Stop(f"local base ahead: local '{base}' is ahead of origin/{base}, and those commits are in this "
-                   "branch's ancestry — they would show up in the review diff as unrelated changes. No bypass: ask "
-                   f"before pushing the local '{base}', never unasked; once pushed, re-run")
-    if not round1:
-        put("local_review", "dispatch")
-        return 0
-    listing = subprocess.run(["git", "-C", repo, "diff", "-z", "--name-only", "--diff-filter=d", f"origin/{base}...HEAD"],
-                             capture_output=True)
-    if listing.returncode != 0:
-        sys.stderr.write(listing.stderr.decode(errors="replace"))
-        put("local_review", f"dispatch (listing failed rc={listing.returncode})")
-        return 0
-    files = [os.fsdecode(f) for f in listing.stdout.split(b"\0") if f]
-    if not files:
-        put("local_review", "dispatch (no file left to check)")
-        return 0
-    res = mc.sib("review_marker.py", "check", "--repo", repo, "--session", session, "--files", *files)
-    for line in (res.stdout or "").splitlines():
-        put("note", line)
-    put("local_review", "skip (covered by review-loop)" if res.returncode == 0
-        else f"dispatch (review_marker rc={res.returncode})")
     return 0
 
 
@@ -300,16 +253,11 @@ def push(repo: str, branch: str, forge: str, iteration: int) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("detect", "review-gate", "push"):
+    for name in ("detect", "push"):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True)
         if name == "detect":
-            p.add_argument("--view-only", action="store_true")
             p.add_argument("--number", type=int)
-        if name == "review-gate":
-            p.add_argument("--base", required=True)
-            p.add_argument("--round1", action="store_true")
-            p.add_argument("--session", default="")
         if name == "push":
             p.add_argument("--forge", required=True, choices=["gitlab", "github"])
             p.add_argument("--iteration", required=True, type=int)
@@ -317,9 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         repo, branch = mc.resolve_repo(args.repo)
         if args.cmd == "detect":
-            return detect(repo, branch, args.view_only, "" if args.number is None else str(args.number))
-        if args.cmd == "review-gate":
-            return review_gate(repo, args.base, args.round1, args.session)
+            return detect(repo, branch, "" if args.number is None else str(args.number))
         return push(repo, branch, args.forge, args.iteration)
     except Stop as stop:
         put(getattr(stop, "key", "STOP"), stop.reason)

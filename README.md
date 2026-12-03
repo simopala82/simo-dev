@@ -1,8 +1,8 @@
 # simo-dev
 
-Personal end-to-end dev flow plugin for Claude Code: intake, review-loop, commit, MR follow-up.
+Personal end-to-end dev flow plugin for Claude Code: intake, plan, review, MR, follow-up, merge, tracking.
 
-This README is the entry point — what the plugin does and how its skills chain together. For full operational detail (issue-tracker auto-transitions, model strategy, code-review severity table, dev-flow journal, install/maintenance ritual) see [`docs/canonical-flow.md`](docs/canonical-flow.md).
+This README is the entry point — what the plugin does and how its skills chain together. For full operational detail (issue-tracker transitions, subagents, code-review severity table, dev-flow journal, install/maintenance ritual) see [`docs/canonical-flow.md`](docs/canonical-flow.md).
 
 ## Installation
 
@@ -17,11 +17,9 @@ The repo is its own marketplace, so two commands in a Claude Code session are en
 ```
 
 Then restart Claude Code (or run `/reload-plugins`) so the skills load, and check that
-`/plugin` lists `simo-dev`. Optional next steps:
-
-- `/simo-dev:model-strategy` — pick which model backs each of the plugin's subagents.
-- `/simo-dev:onboard-repo` — run it in a session opened in the target repo's own folder: it
-  sets up that repo's conventions (CLAUDE.md "Agent skills" section, issue tracker, domain docs).
+`/plugin` lists `simo-dev`. Optional next step: connect an issue tracker, per
+"Configuring the tracker" in [`docs/canonical-flow.md`](docs/canonical-flow.md) (no tracker
+works out of the box).
 
 To get a new version later, refresh the marketplace, update the plugin, then restart Claude Code:
 
@@ -40,8 +38,7 @@ marketplace registered and the plugin loaded.
 
 For example:
 
-> Install the plugin https://github.com/simopala82/simo-dev and set it up with
-> `/simo-dev:model-strategy`.
+> Install the plugin https://github.com/simopala82/simo-dev.
 
 ### Prerequisites
 
@@ -61,70 +58,31 @@ Once installed, the skills themselves need:
 - **`glab` or `gh`** — one of the two, whichever matches the forge (GitLab or GitHub) your own
   projects are on, not both.
 
-### After installing: the plugin's "eager" behavior needs your own CLAUDE.md
+### After installing: rules that belong in your own CLAUDE.md
 
-The flow is opt-in: dormant until you run `simo-dev:task-intake`, which writes a session flag and
-a worktree marker (`lib/flow_state.py`). Run it on a checkout with work already in progress
-(changes, local commits, a plan, an open MR/PR) and it offers to re-enter the flow at
-`review-loop`, `plan-execute` or `mr-followup` instead of a full intake. Its eager behaviors — automatic `review-loop` before
-commit/push/merge, PR auto-fix — apply only while the flow is active, and depend on rule text that must live in **your own**
-global `CLAUDE.md`, not in the plugin package. Claude Code has no "load this every turn" hook
-for skill content, so these rules are referenced from the plugin, not shipped inside it. The
-checklist of headings your `CLAUDE.md` needs, and the actual rule text to paste in, follow
-directly below. Also not bundled: an `Explore` subagent definition (`~/.claude/agents/Explore.md`).
-
-#### What to paste into your CLAUDE.md
+The flow is the `task-intake` skill: Claude invokes it on a dev task (or you run `/simo-dev:task-intake`); no hook starts it.
+A few rules it relies on hold outside any skill too, so they belong in **your own** global
+`CLAUDE.md`, not in the plugin package: Claude Code loads `CLAUDE.md` on every turn, a skill body
+only when the skill runs.
 
 1. **Required headings.** Your own `CLAUDE.md` needs rule text under (or clearly matching) each
-   of these headings: `Explicit entry`, `Worktrees`, `Worktree cwd gotcha`, `Repo name from a
-   worktree`. This list isn't guaranteed exhaustive — grep the plugin source for `CLAUDE.md` and
-   fold in any newly-referenced heading before trusting it as complete.
-2. **Three more rules with no heading to grep for.** They're referenced in the plugin only as
-   prose, so a heading search won't find them: the review-loop trigger rule (full text below),
-   the spawn `cwd` rule, and the merge / force-push permission gates. Locate and copy the last two
-   from wherever your own conventions already state them, or write them fresh — the review-loop
-   trigger rule text is given in full right here.
-3. **The review-loop trigger rule** — paste this into your own `CLAUDE.md`, not into a plugin
-   file: Claude Code loads a global `CLAUDE.md` on every turn, but a skill body only loads when
-   that skill is invoked, so this rule has to live in `CLAUDE.md` to actually fire eagerly.
-
-   > **Review-loop eager** (only while the simo-dev flow is active): when a trigger fires and review-loop hasn't run since the last batch
-   > of edits, **auto-invoke `simo-dev:review-loop` and proceed** — never ask first. Triggers:
-   > - **Linguistic** — "done" / "ok" / "proceed" / "merge" / "push" / "ship it" / "let's commit".
-   > - **Implementation** — tests passing, feature complete, batch of edits done.
-   > - **Structural** — BEFORE `git commit`, `git push`, `git merge`, `glab mr merge`,
-   >   `glab api …/merge`, `gh pr merge`, or `simo-dev:commit`. A PreToolUse hook on `Bash` self-gates to `git commit`
-   >   (any form, including `git -C <worktree> commit` and chained `add && commit`) and injects a
-   >   reminder pointing to `simo-dev:guide`. Outside the flow it prints only a one-line
-   >   `simo-dev advisory: no review recorded` on a feature-branch commit or push.
-   >
-   > Inside a `simo-dev:mr-followup` run nothing the run does is a trigger: its edits, test runs,
-   > commits, pushes, and the user's answers to its own questions. Any other review-loop waits as
-   > simo-dev `docs/canonical-flow.md` "In-scope improvements" (Transparency) and
-   > `simo-dev:mr-followup` "No Also-fixed ledger work inside a run" describe.
-   >
-   > Skip only when clearly useless: trivial doc/typo edit, empty diff, or a review already covers
-   > the pending files (`simo-dev:commit` step 1 checks this deterministically — no TTL). A clean
-   > run cascades into `simo-dev:commit` (review-loop step 8 exceptions apply); unresolved
-   > findings still gate. A clean run lets the next `simo-dev:commit` skip its review pre-flight,
-   > until a file changes again.
-4. **The In-scope improvement rule** — paste this into your own `CLAUDE.md` too: it must be
-   always-on, and it also governs edits made outside any skill, where no skill body is loaded.
+   of these headings: `Worktrees`, `Worktree cwd gotcha`, `Repo name from a worktree`. This list
+   isn't guaranteed exhaustive — grep the plugin source for `CLAUDE.md` and fold in any
+   newly-referenced heading before trusting it as complete.
+2. **Rules with no heading to grep for**: the spawn `cwd` rule and the merge / force-push
+   permission gates. Copy them from wherever your own conventions already state them, or write
+   them fresh.
+3. **The In-scope improvement rule** — always-on, since it also governs edits made outside any
+   skill:
 
    > **In-scope improvements**: a change touching only files already in the task's diff or plan is
-   > done in the same task and declared under "Also fixed" — never spawned as a follow-up. Ask first
-   > when it needs a decision or would swell the diff noticeably. Dead code in a file in the diff is
-   > deleted when `rg -uu` finds no other use, asked about when search can't verify it, and only
-   > mentioned outside the diff. An ad-hoc one made in the flow, when a branch-point check run
-   > before the edit finds its lines all pre-existing, is recorded in the Also-fixed ledger as
-   > soon as it is made, or no commit message or MR body declares it. No ad-hoc edit is
-   > made during a `simo-dev:mr-followup` run: let the run stop at a round boundary, then make
-   > it and commit through `simo-dev:commit` (not `--no-mr`). Detail:
-   > `docs/canonical-flow.md` "In-scope improvements".
-5. **Personal identity stays yours.** Tracker user and git author name belong in your own
-   `CLAUDE.md` too, but they aren't part of this checklist — set them to your own values, there's
-   nothing to copy from the plugin.
-6. For everything else, see [`docs/canonical-flow.md`](docs/canonical-flow.md).
+   > done in the same task and declared in the commit message body — never spawned as a follow-up.
+   > Ask first when it needs a decision or would swell the diff noticeably. Dead code in a file in
+   > the diff is deleted when `rg -uu` finds no other use, asked about when search can't verify it,
+   > and only mentioned outside the diff. Detail: `docs/canonical-flow.md` "In-scope improvements".
+4. **Personal identity stays yours.** Tracker user and git author name belong in your own
+   `CLAUDE.md` too — set them to your own values, there's nothing to copy from the plugin.
+5. For everything else, see [`docs/canonical-flow.md`](docs/canonical-flow.md).
 
 ## Plugin layout
 
@@ -132,8 +90,8 @@ directly below. Also not bundled: an `Explore` subagent definition (`~/.claude/a
 - `.claude-plugin/marketplace.json` — self-hosting marketplace manifest, lets this repo be added
   directly as a Claude Code marketplace (see Installation → Install from GitHub above)
 - `docs/canonical-flow.md` — full operational detail (see above)
-- `hooks/` — `PreToolUse`/`PostToolUse` hooks (review-loop staleness marker, skill-invocation logger that also writes the task's flow events, push reminder)
-- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py`, a local HTML dashboard of the flow events (status of each task, running, stale or done, then timeline and tokens per task, and the sessions that ran simo-dev skills without a task as untracked runs; see `docs/canonical-flow.md` "Dev-flow journal & knowledge harvest"), and `lib/step_replay.py`, which replays one flow step on a frozen input to compare plugin variants by cost and outcome (see `docs/step-replay.md`)
+- `hooks/` — hooks wired from your own `settings.json`: skill-invocation logger that also writes the task's flow events, idle-reuse warning
+- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py`, a local HTML dashboard of the flow events (status of each task, running, stale or done, then timeline and tokens per task, and the sessions that ran simo-dev skills without a task as untracked runs; see `docs/canonical-flow.md` "Dev-flow journal and dashboard")
 - `skills/*/SKILL.md` — one directory per skill (see reference table below)
 
 To modify this plugin's source and have Claude Code pick up the change, bump the version in
@@ -143,96 +101,63 @@ apply changes, Claude Code runs a materialized cache copy.
 
 ## The simo-dev flow
 
-### Canonical chain
-
-The straight-line path from a task to a merged, verified change, in its four phases. Only the main path is drawn: gate loop-backs (redirect, edit, restart), tracker transitions, the knowledge harvest and the side-branch skills are described in the sections below.
+One skill, `task-intake`, runs a task from a ticket key or a free-text prompt to a merged,
+tracked change:
 
 ```mermaid
 flowchart TD
-    Start(["Ticket or free-text prompt"]) --> TI
-
-    subgraph INTAKE["1. Intake & planning"]
-        TI["task-intake"] --> DG{"Direction gate"}
-        DG -. "deep-dive" .-> GM["grill-me"]
-        GM -.-> DG
-        DG --> PLAN["plan-writer"]
-        PLAN --> PG{"Plan gate"}
-    end
-
-    subgraph IMPL["2. Implementation & review"]
-        EXEC["plan-execute"] --> RL["review-loop"]
-        RL --> RLX{"Clean?"}
-        RLX -->|no: fix| RL
-    end
-
-    subgraph PUBLISH["3. Publish"]
-        CM["commit<br/>harvest, commit, push, MR/PR"]
-    end
-
-    subgraph FOLLOWUP["4. Follow-up & merge"]
-        MF["mr-followup<br/>CI + review comments, auto-fix"] --> MERGE{{"Merge"}}
-        MERGE --> POST["Post-merge<br/>tracker, cleanup, journal"]
-    end
-
-    PG --> EXEC
-    RLX -->|yes| CM
-    CM --> MF
+    Start(["Ticket or free-text prompt"]) --> CTX["Context"]
+    CTX --> DG{"Direction gate"}
+    DG -. "open decisions" .-> GM["grill-me"]
+    GM -.-> DG
+    DG --> PG{"Plan gate<br/>(skipped when small)"}
+    PG --> WT["Worktree and branch"]
+    WT --> IMP["Implement and test"]
+    IMP --> REV["Review<br/>code-reviewer, at most 3 rounds"]
+    REV --> MR["Push and MR"]
+    MR --> FU["Follow-up<br/>pipeline + comments"]
+    FU --> MERGE{{"Merge gate"}}
+    MERGE --> TRACK["Tracking and close<br/>ticket, worktree, journal"]
 
     classDef hardGate fill:#7f1d1d,stroke:#f87171,stroke-width:3px,color:#fff
     classDef softGate fill:#78350f,stroke:#f59e0b,stroke-width:2px,color:#fff,stroke-dasharray: 4 2
     classDef side fill:#1e3a5f,stroke:#3b82f6,stroke-width:1px,color:#fff,stroke-dasharray: 3 3
     class MERGE hardGate
-    class DG,PG,RLX softGate
+    class DG,PG softGate
     class GM side
 ```
 
-### Gates: hard vs. soft
+Gates: direction, plan (unless the change is small; the skill says why it skips it) and merge.
+The merge needs your explicit yes for that MR in that session, and is never an auto-merge.
+Force-push of a protected branch is never done. Rare branches (resume of a task already started,
+split into sub-tasks, plan on a file, carrying `grill-me` files into the worktree) live in
+`skills/task-intake/lib/*.md`, read only when they apply. The ticket moves to In Progress on
+the direction go, to CodeReview when the MR is created, and to Ready for Testing (or the prefix's
+`post_merge_state`) after the merge.
 
-Only **3 gates always require explicit human confirmation** — never auto-answered:
+The longer skill chain of earlier versions (a different `task-intake`, `plan-write`, `plan-execute`,
+`review-loop`, `commit`, `mr-followup`, `afk`) was removed in 0.1.318; its tasks still show in the
+journal and the dashboard. Its unattended mode came back as `autorun-task-intake`, over today's `task-intake`.
 
-1. **The merge itself** (`glab mr merge`, the GitLab merge API `glab api -X PUT …/merge`, `gh pr merge`) — always the user's call: run by hand, or by `mr-followup merge` (a fresh session started from its merge card) only after the user's explicit `y` at its merge gate.
-2. **Force-push** — always forbidden without explicit ask.
-3. **Commit+push on a protected branch** (`master`/`main`/`develop` — out-of-flow fallback, the canonical flow always works in a worktree) — the single gate of `commit`'s Protected-Branch Path; nothing skips it.
+### Side skills
 
-MR creation (in `commit`) and commit-fixes (in `mr-followup`) used to have their own gates too, but both are unconditional now — verification is delegated entirely to the pipeline + review-comment loop that runs after every push. A pre-push MR-state guard (`lib/check_mr_state.py`) runs before every push, first one included: if the branch's MR was merged/closed mid-session, the push is stopped (not just warned) so the deleted branch isn't silently recreated as an orphan — the same stop now also fires when the guard itself couldn't determine the MR state (glab/gh missing, bad token, network down), instead of assuming it's safe to push.
-
-Every other checkpoint (direction, plan review, review-loop exit; a decided brief skips the direction gate, see `docs/canonical-flow.md` "Decided brief") has a documented default answer — you're asked each time interactively, and the default is the recommended option.
-
-**QA/PROD verification happens at release time, not here.** commit leaves a "Verification notes (auto)" comment on the ticket when it opens the MR, and mr-followup posts a superseding one when later commits or a passing pre-merge QA gate change it; the release skill's per-ticket verify step reads it after each deploy, runs the behavior check, and transitions the ticket (`Ready for Deploy` after QA, `Done` after prod) behind its own single confirmation.
-
-**Diagram legend:**
-
-- **Red, solid heavy border** — hard gate: always asks, never auto-answered.
-- **Amber, dashed border** — soft gate: asks interactively, each with a documented default answer.
-- **Blue, dashed border** — side-branch skill, not on the canonical chain.
-
-Flow details not drawn in the diagram: `task-intake` moves the ticket to In Progress, MR creation moves it to CodeReview, and the merge to Testing / Ready for Testing. A gate can also send the flow back: the direction gate's redirect returns to `task-intake`, the plan gate's edit returns to `plan-writer` and its restart to the direction gate. In prompt mode (no ticket key), `task-intake` asks whether to create a ticket mid-flow (default: no); and `grill-me` captures crystallized domain terms into `CONTEXT.md` / `docs/adr/` inline, as it goes. The knowledge harvest inside `commit` runs the full three-question harvest (domain terms, ADRs, gotchas — not just domain terms), before commit's review pre-flight, so anything it writes goes back through `review-loop`; the harvest catch-up in `mr-followup` (only what is new since the commit) sends its writes back through an `mr-followup` review round the same way — it shares one ask-before-create-if-missing gate with `grill-me`'s inline capture on first use per repo (`skills/commit/lib/knowledge-harvest.md`).
-
-### Side-branches
-
-- **`grill-me`** — one-question-per-turn interview to resolve discrete open decisions; reached explicitly or via `task-intake`'s `deep-dive` escalation, then hands back to the direction gate; run on its own, it ends by pointing to `task-intake` with its decisions or spec.
-- **`mr-review`** — fully standalone, read-only review of *someone else's* MR/PR. Never writes to GitLab/GitHub, never touches the issue tracker, not part of the chain.
-- **`spawn-task`** — generic background-session spawn wrapper, used by `task-intake`'s hand-off (and available on demand); writes the decided-brief block when a follow-up's direction is already decided.
-- **`onboard-repo`** — detects and scaffolds simo-dev's per-repo conventions (CLAUDE.md's Agent skills section, issue tracker, domain docs) in a target repo; a standalone utility like `spawn-task`.
-- **`model-strategy`** — view/change which model backs each of the plugin's own `Agent` dispatch points (`code_review`, `plan_critique`, `explore_research`, `plan_execute`); a standalone utility, same class as `onboard-repo`. See "Model strategy" in [`docs/canonical-flow.md`](docs/canonical-flow.md).
+- **`autorun-task-intake`** — drives `task-intake` while you are away, answering its gates itself up to the merge gate, which stays yours. Launch as `/loop simo-dev:autorun-task-intake [ticket or task]`; a wakeup resumes it after a usage limit; ask it to stop to take over.
+- **`grill-me`** — one-question-per-turn interview to resolve open decisions or produce an approved design spec; reached explicitly or from the direction gate.
+- **`spawn-task`** — writes a session brief (task, files/area, done) and starts the session.
+- **`debug`** — root cause first, fix second, for a bug or failing test whose cause is not known yet.
 
 ## Skill reference
 
-| Skill | Purpose | Trigger | Hands off to |
-|---|---|---|---|
-| `task-intake` | Turn a ticket key or free-text prompt into a reviewed plan + worktree + hand-off (fast path on a decided brief, `lib/fast-path.md`) | Start of any non-trivial task | `plan-execute` |
-| `review-loop` | Iterative code review + auto-fix before commit | After implementation; also auto-invoked proactively | `commit` |
-| `commit` | The only sanctioned way to commit — cascades review-loop → commit → push → MR | Any "commit" phrase | `mr-followup` |
-| `mr-followup` | Post-push pipeline + review-comment monitoring, auto-fix, post-merge cleanup + journal regenerated from flow events | After a push | terminal step |
-| `afk` | Unattended driver overlaying the canonical chain | "afk" / unattended request | same chain, gate-free |
-| `grill-me` | Interview to resolve open decisions (decisions mode) or produce an approved design spec (design mode) | Explicit request, or `task-intake` deep-dive | back to `task-intake` |
-| `mr-review` | Read-only critical review of someone else's MR/PR | "review MR \<link\>" | none (standalone) |
-| `spawn-task` | Wraps background-session spawning with inferred title/prompt/background | "spawn this", or invoked internally by other skills | none (utility) |
-| `guide` | Flow conventions: the chain, gate rules, ticket marker, publish path | On demand — worktree policy and the other eager rules live in the installer's `CLAUDE.md` | none (reference doc) |
-| `onboard-repo` | Detects and scaffolds simo-dev's per-repo conventions (CLAUDE.md Agent skills section, issue tracker, domain docs) in a target repo | "onboard this repo" | none (utility) |
-| `model-strategy` | View/change which model backs `code_review`, `plan_critique`, `explore_research`, `plan_execute` dispatch | "model strategy" | none (utility) |
+| Skill | Purpose | Trigger |
+|---|---|---|
+| `task-intake` | The whole task: direction, plan, worktree, implementation, review, MR, follow-up, merge, tracking | Any dev task on a repo, or `/simo-dev:task-intake` |
+| `autorun-task-intake` | Drives `task-intake` unattended up to the merge gate; never merges | `/loop simo-dev:autorun-task-intake [ticket or task]` |
+| `grill-me` | Interview to resolve open decisions (decisions mode) or produce an approved design spec (design mode) | Explicit request, or the direction gate |
+| `spawn-task` | Writes a session brief (task, files/area, done) and the minimal `start_session` fields, then starts it | "spawn this" |
+| `guide` | Short pointer to the flow and its reference docs | On demand |
+| `debug` | Root-cause investigation before any fix | A bug or failing test with no known cause |
 
-Bundled discipline skills (invoked by the chain, no external plugin needed): `plan-write`, `plan-execute`, `tdd`, `debug`, `verify-done`, `code-review-protocol`, plus the `code-reviewer`, `plan-reviewer`, `plan-writer` and `plan-executor` agents (`plan-write` is the `plan-writer` subagent's rules, not a standalone step).
+Bundled agent: `code-reviewer`, used by task-intake phase 7 and, on request, to critique a plan file. It runs on the session's model.
 
 ## License
 
@@ -240,7 +165,7 @@ MIT — see [`LICENSE`](LICENSE).
 
 ## Further reading
 
-- [`docs/canonical-flow.md`](docs/canonical-flow.md) — full detail: issue-tracker auto-transitions and how to configure one, model strategy, code-review severity table, dev-flow journal
+- [`docs/canonical-flow.md`](docs/canonical-flow.md) — full detail: issue-tracker transitions and how to configure one, subagents, code-review severity table, dev-flow journal
 - In the `simo-scripts` monorepo (where this plugin's source lives) — `docs/plugin-release.md`: how to release a change to this or any local plugin (version bump, cache resync, restart)
 - In the `simo-scripts` monorepo — `docs/agents/domain.md`, `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`: repo-level conventions the skills expect to be followed
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — how to propose a change, run tests locally, and why there's no CI yet

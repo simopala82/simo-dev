@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""task-intake's repo pre-flight (step 3) and branch-and-worktree table (step 6), decided from git state.
+"""Repo pre-flight and branch-and-worktree table (simo-dev:task-intake phase 5), decided from git state.
 
   worktree_resolve.py resolve --dir D [--branch B --base BASE] [shared-check flags]
   worktree_resolve.py adopt --wt W --branch B --base BASE [--foreign-ok] [--old-remote-ok]
@@ -32,7 +32,7 @@ resolve
   nested in another worktree; observed set). Never inferred from the branch: a release tree on a tag is
   detached too, and two branch-based designs hijacked such trees. canonical = dirname(top) ==
   <REAL>/.worktrees exactly (a prefix test would accept `<REAL>/.worktrees/<t>/.claude/worktrees/<r>`,
-  inside the dir mr-followup removes at merge). desktop = `<gitdir>/claude-desktop-worktree` exists (the
+  inside the dir task-intake phase 11 removes at merge). desktop = `<gitdir>/claude-desktop-worktree` exists (the
   empty file the desktop app writes for a tree it created: 3/3 desktop trees, 0/3 canonical, 2026-10-19).
   submodule = common contains `/.git/modules/`.
 
@@ -60,10 +60,10 @@ resolve
   top, or any linked cwd passes it. `--adopt-anyway`: the user's "adopt anyway" for this tree: not shared.
   Without these flags: NEED, rc 3, no row.
 
-  Without --branch (classify mode: steps 1, 3, 7.5, 8) only the pre-flight STOPs and 3s stop; row 4 and
-  a failed <REAL> assert are printed for step 6. With --branch/--base (step 6) every stop applies and the
-  row's commands print. Rows 1/2: `next: follow-up` when origin/<branch> exists (no commands, task-intake
-  lib/worktree-rare-paths.md); else fetch, a local exclude when `.worktrees/` is not ignored (nothing to
+  Without --branch (classify mode, used by the retired task-intake's early steps; no caller today) only
+  the pre-flight STOPs and 3s stop; row 4 and a failed <REAL> assert are printed, not stopped on. With
+  --branch/--base (task-intake phase 5) every stop applies and the row's commands print. Rows 1/2: `next: follow-up` when origin/<branch> exists (no commands: the caller
+  reports and asks); else fetch, a local exclude when `.worktrees/` is not ignored (nothing to
   commit), `worktree add --no-track <repo>/.worktrees/<name> -b <branch> origin/<base>`: from the fresh
   remote ref (a stale local base reverts merged work, 2026-07-24) and with no upstream (one on origin/<base>
   makes a bare push target the base under push.default=upstream). Destination taken or local <branch>
@@ -83,7 +83,8 @@ adopt (rows 3a and 3b, wt = resolve's `wt:`, after any move)
                  `branch --unset-upstream` guarded on branch.<new>.merge being set (a dangling upstream,
                  never pushed, fails `rev-parse @{u}` yet still points at the old name; branch -m carries
                  origin/claude/<r> over, verified 2026-07-28; the bare unset exits 128 with none)
-    named     -> `next: merged-branch-path` (task-intake lib/worktree-rare-paths.md); foreign commits are
+    named     -> `next: merged-branch-path` (no procedure since the retired task-intake's
+                 worktree-rare-paths.md: the caller reports and asks); foreign commits are
                  expected after a squash merge: listed, never asked
   Exactly one rename form: after `switch -c`, a `branch -m` is a silent no-op that leaves the claude/*
   branch behind. Local <branch> already present -> STOP (both forms exit 128). Foreign commits on a
@@ -244,10 +245,10 @@ def cmd_resolve(args) -> int:
         return out.stop(err)
     put_facts(out, f)
     if any(p in f["real"] for p in PLUGIN_COPY):
-        return out.stop("<REAL> is a plugin cache/marketplace copy: a different project (skills/task-intake/lib/repo-preflight.md)")
+        return out.stop("<REAL> is a plugin cache/marketplace copy: a different project, edit the source checkout instead")
     if any(p in f["prefix"] for p in PLUGIN_COPY):
         return out.stop("the cwd is a git-less rsync copy of a plugin cache/marketplace inside an unrelated repo "
-                        "(skills/task-intake/lib/repo-preflight.md)")
+                        "(edit the source checkout instead)")
     is_shared = shared(args, f["top"]) if (f["linked"] and not f["canonical"] and f["harness"] and f["desktop"]) else False
     row = row_of(f, is_shared)
     if row is None:

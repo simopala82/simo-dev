@@ -20,7 +20,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 FIXTURES = TESTS / "fixtures"
 SIMO = TESTS.parents[1]                        # lib/tests -> lib -> simo-dev
-SCRIPT = SIMO / "skills" / "mr-followup" / "lib" / "pipeline_poll_github.py"
+SCRIPT = SIMO / "lib" / "pipeline_poll_github.py"
 PR = "4242"
 
 ENV_FAST = {"POLL_INTERVAL": "1", "POLL_MAX_WAIT": "3", "POLL_NOPIPE_MAX_WAIT": "2"}

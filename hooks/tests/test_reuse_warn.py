@@ -102,3 +102,15 @@ def test_the_marker_is_pruned_with_the_adopted_ids(env, tmp_path):
     os.utime(marker, (old, old))
     ft.prune(Path(env["SIMO_DEV_TELEMETRY_DIR"]))
     assert not marker.exists()
+
+
+def test_rewrite_cost_uses_the_1h_write_rate_of_the_model():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("reuse_warn", HOOK)
+    rw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rw)
+    call = {"prompt": 300_000, "model": "claude-opus-5-5"}
+    assert rw.rewrite_cost(call) == pytest.approx(2.40)
+    assert rw.rewrite_cost({**call, "model": "claude-fable-5-2[1m]"}) == pytest.approx(4.80)
+    assert rw.rewrite_cost({**call, "model": "unknown-model"}) == pytest.approx(2.40)
+    assert rw.rewrite_cost({**call, "model": "claude-haiku-5-5"}) == pytest.approx(0.30)  # over 100k: the long-prompt rate

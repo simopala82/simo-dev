@@ -486,8 +486,8 @@ def _capture_times(repo: str) -> list[dict]:
 
     Third skip, from the listing rather than the loop: QUOTE_OFF lifts C-quoting for non-ASCII
     bytes only, so a path holding a tab, a carriage return, a double quote or a backslash still
-    arrives quoted (measured 2026-08-16, git 2.55.0 -- skills/commit/SKILL.md step 1 records
-    the same six probes, and moved that caller to `-z` for it). The quoted literal matches
+    arrives quoted (measured 2026-08-16, git 2.55.0 -- the retired commit skill recorded the same
+    six probes, and moved its own listing to `-z` for it). The quoted literal matches
     nothing on disk, so `is_file()` fails and the path is simply never rewound. Same
     convention, and the same limitation, as _snapshot and _restage above; the cost here is one
     forfeited rewind, not a wrong one.
@@ -698,15 +698,15 @@ def _rewind_times(repo: str, parked_times: list) -> tuple[int, int, int]:
     """Give back the pre-park mtime wherever the content is byte-identical.
 
     Returns (restored, changed, unreadable). The rebase rewrites every file in the park
-    commit whether or not its content ends up different, and lib/review_marker.py decides
-    coverage by comparing those times against the review record -- so without this an
-    untouched file reads as edited and costs a review loop that only reconfirms (observed
-    2026-08-18).
+    commit whether or not its content ends up different, so without this an untouched file
+    reads as edited to anything that compares mtimes. Written for the review record of the
+    retired full flow (lib/review_marker.py, since removed), where it cost a review loop that
+    only reconfirmed (observed 2026-08-18).
 
     The invariant that makes this safe by construction rather than by policy: it can only
     restore a value the path already held BEFORE the park, never an older one. A file edited
     after the review and before the park was already newer than the record then, and gets
-    exactly that time back, so the pre-flight keeps flagging it. The gate is not loosened;
+    exactly that time back, so an mtime check keeps seeing it as edited. Nothing is loosened;
     a broken proxy is repaired.
 
     Every failure is counted, never raised: this runs past the point in cmd_restore where the
