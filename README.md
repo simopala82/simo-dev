@@ -93,7 +93,7 @@ only when the skill runs.
   directly as a Claude Code marketplace (see Installation → Install from GitHub above)
 - `docs/canonical-flow.md` — full operational detail (see above)
 - `hooks/` — hooks wired from your own `settings.json`: skill-invocation logger that also writes the task's flow events, idle-reuse warning
-- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py`, a local HTML dashboard of the flow events (status of each task, running, stale or done, then timeline and tokens per task, and the sessions that ran simo-dev skills without a task as untracked runs; see `docs/canonical-flow.md` "Dev-flow journal and dashboard"). Build it with `python3 <plugin dir>/lib/flow_dashboard.py` (`<plugin dir>` is `~/.claude/plugins/cache/<marketplace>/simo-dev/<version>` for a marketplace install) and open `~/.claude/state/dev-flow-dashboard.html`; it shows only this machine's tasks and is rebuilt only when that command runs again
+- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py` (see [Monitoring](#monitoring))
 - `skills/*/SKILL.md` — one directory per skill (see reference table below)
 
 To modify this plugin's source and have Claude Code pick up the change, bump the version in
@@ -147,6 +147,20 @@ journal and the dashboard. Its unattended mode came back as `autorun-task-intake
 - **`grill-me`** — one-question-per-turn interview to resolve open decisions or produce an approved design spec; reached explicitly or from the direction gate.
 - **`spawn-task`** — writes a session brief (task, files/area, done) and starts the session.
 - **`debug`** — root cause first, fix second, for a bug or failing test whose cause is not known yet.
+
+## Monitoring
+
+`lib/flow_dashboard.py` builds a local HTML page of your tasks: the status of each (running, stale, archived, done, or untracked for skills run outside a task), its timeline (steps, subagents, gates, time spent waiting for you) and the tokens and estimated cost of every step. Use it to see where a task stands, or what an unattended run did while you were away.
+
+![simo-dev flow dashboard, Tasks view (demo data)](docs/images/dashboard.png)
+
+Build it and open it:
+
+```bash
+python3 "$(printf '%s\n' ~/.claude/plugins/cache/simo-dev-marketplace/simo-dev/*/ | sort -V | tail -1)lib/flow_dashboard.py" && open ~/.claude/state/dev-flow-dashboard.html
+```
+
+It shows only this machine's tasks. The open page reloads every 5 minutes, so run the command again to refresh the data and the page picks it up (on Linux, `xdg-open` instead of `open`). Detail: [`docs/canonical-flow.md`](docs/canonical-flow.md), "Dev-flow journal and dashboard".
 
 ## Skill reference
 
