@@ -21,7 +21,7 @@ Phases run in order. **GATE** = stop, ask, wait for the user's answer. Arguments
 
 `$R` is the plugin root: every Bash call that uses it starts with the `R=` line of phase 1's block (shell variables die between calls). `STOP:` → report it and ask. `ASK:` → ask, then re-run with the flag it names. An unexpected rc → read the script's docstring. A `flow_telemetry.py` failure is one line in chat, never a stop.
 
-Ticket comment `<name>`: with a ticket key and not under phase 3's no-tracker skip, body in a temp file (first line `<name>`, plain English, `*` bullets), `python3 "$R/lib/post_tracker_comment.py" "<KEY>" "<file>"`, announce `<name>: <its last stdout line>`.
+Ticket comment `<name>`: with a ticket key and not under phase 3's no-tracker skip, body in a temp file (first line `<name>`, plain English, `*` bullets), `python3 "$R/lib/post_tracker_comment.py" --cwd "<WT>" "<KEY>" "<file>"` (`<TOP>` before phase 5), announce `<name>: <its last stdout line>`.
 
 ## 1. Start
 
@@ -32,7 +32,7 @@ python3 "$R/lib/resume_point.py" --repo "$(git rev-parse --show-toplevel)"
 
 `entry` other than `intake` → read `lib/resume.md`, which replaces this call. Otherwise (rc 2: first say `Resume check: skipped`) run `python3 "$R/lib/flow_telemetry.py" start --session "$CLAUDE_CODE_SESSION_ID" --variant lite`.
 
-Keep the `task:` value as `<TASK>`.
+Keep the `task:` value as `<TASK>` and the session checkout's `git rev-parse --show-toplevel` as `<TOP>` (tracker calls run in it until `<WT>` exists).
 
 Gate events below use `python3 "$R/lib/flow_telemetry.py" event --type gate --task "<TASK>" --field skill=simo-dev:task-intake --field gate=<name> --field answer=<answer>`.
 
@@ -56,7 +56,7 @@ Split signal (several repos or teams, a ticket with sub-tasks, part of the work 
 
 Changes asked → revise and ask again. Record `gate=direction answer=<go|revised-go|grill-me>`.
 
-On go, take the ticket in charge: `python3 "$R/lib/tracker_config.py" run "<PREFIX>" assign_cmd "<KEY>"`, then `python3 "$R/lib/tracker_config.py" run "<PREFIX>" transition_cmd "<KEY>" "In Progress" --sync-parent`, each followed by `|| echo "WARNING: <what> failed rc=$?"` (rc 0 also means "not configured"; transition rc 8 = the ticket is Blocked: tell the user). Skip both with `.claude/no-tracker` or `DEV_FLOW_NO_TRACKER=1`.
+On go, take the ticket in charge: `python3 "$R/lib/tracker_config.py" run --cwd "<TOP>" "<PREFIX>" assign_cmd "<KEY>"`, then `python3 "$R/lib/tracker_config.py" run --cwd "<TOP>" "<PREFIX>" transition_cmd "<KEY>" "In Progress" --sync-parent`, each followed by `|| echo "WARNING: <what> failed rc=$?"` (rc 0 also means "not configured"; transition rc 8 = the ticket is Blocked: tell the user). Skip both with `.claude/no-tracker` or `DEV_FLOW_NO_TRACKER=1`.
 
 Then, same skip, with a ticket key: a pre-existing ticket gets the acceptance criteria in a temp file, `python3 "$R/lib/post_requirements_review.py" "<KEY>" "<file>"`, announce `Requirements: <its last stdout line>`; `skipped: prior requirements block present` → ask whether to replace (yes → re-run with `--replace`). Its result not a final `posted:` → bullets into the next comment. Then ticket comment `Direction`: chosen approach, alternatives dropped and why, decisions.
 
@@ -70,7 +70,7 @@ Otherwise write the plan in chat (on a file if the user asks, past about 8 steps
 
 ## 5. Worktree and branch
 
-Branch: `<type>/<KEY>-<slug>` (`<type>/<slug>` with no ticket). Base: the repo default branch (`git -C "<TOP>" symbolic-ref --short refs/remotes/origin/HEAD`, minus `origin/`). `<TOP>` = `git rev-parse --show-toplevel` of the session's checkout. `grill-me` wrote files → `lib/carry.md` part 1 now. Run `python3 "$R/lib/worktree_resolve.py" resolve --dir "<TOP>" --branch "<branch>" --base "<base>"`:
+Branch: `<type>/<KEY>-<slug>` (`<type>/<slug>` with no ticket). Base: the repo default branch (`git -C "<TOP>" symbolic-ref --short refs/remotes/origin/HEAD`, minus `origin/`); `<TOP>` from phase 1. `grill-me` wrote files → `lib/carry.md` part 1 now. Run `python3 "$R/lib/worktree_resolve.py" resolve --dir "<TOP>" --branch "<branch>" --base "<base>"`:
 
 - rc 3 `NEED: shared-check` (a desktop-app tree): call `mcp__ccd_session_mgmt__get_session` (`"self"`) and `mcp__ccd_session_mgmt__list_sessions` (`linked: true`, `limit: 200`), then re-run with `--self-worktree "<worktreePath or empty>"` and one `--linked-cwd "<cwd>"` per listed session; either tool missing → `--no-session-tools`.
 - Run every `run:` line in order; a non-zero stops. `wt:` is `<WT>`.
@@ -117,7 +117,7 @@ Merged only when a fresh read of the MR shows it (`state` `merged` / `MERGED`). 
 
 ## 11. Tracking and close
 
-Only after phase 10 read merged. Ticket (none or no-tracker → skip): first ticket comment `What to test` when a tester can see the change (not docs, tests, refactors): `* MR: <url>`, `* Change: <one line>`, then steps needing no session context: what to run, expected vs before. Then `<TARGET>` = the output of `python3 "$R/lib/tracker_config.py" get "<PREFIX>" post_merge_state`, else `Ready for Testing`; `python3 "$R/lib/tracker_config.py" run "<PREFIX>" transition_cmd "<KEY>" "<TARGET>" --leaf-only --sync-parent --clear-blocked || echo "WARNING: transition failed"`. Worktree: a `<repo>/.worktrees/<name>` tree → `git -C "<repo>" worktree remove "<WT>"` then `git -C "<repo>" branch -D "<branch>"`; a desktop-app tree → leave it, tell the user archiving the session removes it; never touch the main checkout's branch.
+Only after phase 10 read merged. Ticket (none or no-tracker → skip): first ticket comment `What to test` when a tester can see the change (not docs, tests, refactors): `* MR: <url>`, `* Change: <one line>`, then steps needing no session context: what to run, expected vs before. Then `<TARGET>` = the output of `python3 "$R/lib/tracker_config.py" get "<PREFIX>" post_merge_state`, else `Ready for Testing`; `python3 "$R/lib/tracker_config.py" run --cwd "<WT>" "<PREFIX>" transition_cmd "<KEY>" "<TARGET>" --leaf-only --sync-parent --clear-blocked || echo "WARNING: transition failed"`. Worktree: a `<repo>/.worktrees/<name>` tree → `git -C "<repo>" worktree remove "<WT>"` then `git -C "<repo>" branch -D "<branch>"`; a desktop-app tree → leave it, tell the user archiving the session removes it; never touch the main checkout's branch.
 
 Then close the task. A task the user drops at any phase: only these three calls, `result=abandoned`. `python3 "$R/lib/flow_telemetry.py" event --type outcome --task "<TASK>" --field result=<merged|abandoned> --field mr='<mr-url>' --field task='<type + rough size>' --field friction='<concrete issues, or none>' --field notes='<1-2 line takeaway>'`, then `python3 "$R/lib/flow_telemetry.py" render`, then `python3 "$R/lib/flow_telemetry.py" close --session "$CLAUDE_CODE_SESSION_ID" --task "<TASK>"`.
 

@@ -150,6 +150,83 @@ def test_run_field_missing_executable_exits_1(tmp_path, capsys):
     assert "not found" in capsys.readouterr().err
 
 
+def _cwd_printer(tmp_path, path):
+    target = tmp_path / "print_cwd.py"
+    target.write_text("import os\nprint(os.getcwd())\n")
+    tc.set_field("PROJ", "comment_cmd", f"python3 {target}", path)
+
+
+def test_run_field_runs_the_command_in_the_given_cwd(tmp_path, capfd):
+    path = tmp_path / "tracker.json"
+    _cwd_printer(tmp_path, path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert tc.run_field("PROJ", "comment_cmd", [], path, cwd=str(repo)) == 0
+    assert capfd.readouterr().out.strip() == str(repo.resolve())
+
+
+def test_run_field_without_cwd_inherits_the_process_cwd(tmp_path, capfd, monkeypatch):
+    path = tmp_path / "tracker.json"
+    _cwd_printer(tmp_path, path)
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    assert tc.run_field("PROJ", "comment_cmd", [], path) == 0
+    assert capfd.readouterr().out.strip() == str(here.resolve())
+
+
+def test_run_field_missing_cwd_exits_1_and_names_the_dir(tmp_path, capfd):
+    path = tmp_path / "tracker.json"
+    _cwd_printer(tmp_path, path)
+    missing = tmp_path / "nope"
+    assert tc.run_field("PROJ", "comment_cmd", [], path, cwd=str(missing)) == 1
+    out = capfd.readouterr()
+    assert out.out == ""
+    assert f"--cwd {str(missing)!r} is not a directory" in out.err
+
+
+def test_run_field_empty_cwd_exits_1_not_as_a_missing_command(tmp_path, capfd):
+    path = tmp_path / "tracker.json"
+    _cwd_printer(tmp_path, path)
+    assert tc.run_field("PROJ", "comment_cmd", [], path, cwd="") == 1
+    err = capfd.readouterr().err
+    assert "--cwd '' is not a directory" in err and "not found" not in err
+
+
+def test_run_field_unconfigured_with_missing_cwd_stays_a_noop(tmp_path):
+    path = tmp_path / "tracker.json"
+    assert tc.run_field("PROJ", "comment_cmd", [], path, cwd=str(tmp_path / "nope")) == 0
+
+
+def test_cli_run_cwd_runs_the_command_there(tmp_path, capfd):
+    path = tmp_path / "tracker.json"
+    _cwd_printer(tmp_path, path)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert tc.main(["run", "--config", str(path), "--cwd", str(repo), "PROJ", "comment_cmd", "PROJ-1"]) == 0
+    assert capfd.readouterr().out.strip() == str(repo.resolve())
+
+
+def test_run_field_expands_plugin_root(tmp_path, capfd, monkeypatch):
+    path = tmp_path / "tracker.json"
+    root = tmp_path / "plugin dir"
+    (root / "private").mkdir(parents=True)
+    (root / "private" / "echo_args.py").write_text("import sys\nprint(' '.join(sys.argv[1:]))\n")
+    monkeypatch.setattr(tc, "PLUGIN_ROOT", root)
+    tc.set_field("CUS", "transition_cmd", 'python3 "{plugin_root}/private/echo_args.py"', path)
+    rc = tc.run_field("CUS", "transition_cmd", ["KEY-1", "{plugin_root}"], path)
+    assert rc == 0
+    assert capfd.readouterr().out.strip() == "KEY-1 {plugin_root}"
+
+
+def test_command_argv_without_placeholder_is_plain_split():
+    assert tc.command_argv("python3 /a/b.py --x 'y z'") == ["python3", "/a/b.py", "--x", "y z"]
+
+
+def test_plugin_root_is_this_plugins_root():
+    assert (tc.PLUGIN_ROOT / "lib" / "tracker_config.py").is_file()
+
+
 def test_cli_run_empty_cmd_exits_0(tmp_path):
     path = tmp_path / "tracker.json"
     assert tc.main(["run", "--config", str(path), "CUS", "transition_cmd", "KEY", "State"]) == 0

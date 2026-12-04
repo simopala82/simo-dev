@@ -208,7 +208,7 @@ def detect(repo: str, branch: str, number: str) -> int:
         put("warning", f"PR #{view['number']} for branch '{branch}' is in state '{view['state']}' (expected 'OPEN').")
         is_open = "no"
     put("open", is_open)
-    mc.codereview(mc.sib("derive_ticket_key.py", branch, "--cwd", repo).stdout.strip())
+    mc.codereview(mc.sib("derive_ticket_key.py", branch, "--cwd", repo).stdout.strip(), repo)
     if is_open == "no":
         put("stack", "skipped (MR not open)")
     else:

@@ -14,14 +14,16 @@ Forward-only, idempotent, opt-out, best-effort. The flow moves the ticket to `In
 
 ## Configuring the tracker
 
-Nothing above is JIRA-specific — `lib/tracker_config.py` maps a ticket-key prefix (`CUS`, `ACME`, whatever a project uses) to the commands and settings the flow uses for its tickets, listed below. Config lives at `~/.claude/simo-dev/tracker.json` (global per user, not versioned in this repo; override for tests only via `SIMO_DEV_TRACKER_CONFIG` or `--config`).
+Nothing above is JIRA-specific — `lib/tracker_config.py` maps a ticket-key prefix (`CUS`, `ACME`, whatever a project uses) to the commands and settings the flow uses for its tickets, listed below. Config lives at `~/.claude/simo-dev/tracker.json` (global per user, not versioned in this repo; override for tests only via `SIMO_DEV_TRACKER_CONFIG` or `--config`). A `*_cmd` value may write `{plugin_root}` for the installed plugin's folder (e.g. `python3 {plugin_root}/lib/<script>.py`), resolved each time the command runs: the form for a marketplace install, whose versioned cache path `set` refuses to store.
 
 ```bash
 python3 lib/tracker_config.py get <PREFIX> <FIELD>
 python3 lib/tracker_config.py set <PREFIX> <FIELD> <VALUE>
-python3 lib/tracker_config.py run <PREFIX> <FIELD> [ARGS...]
+python3 lib/tracker_config.py run [--cwd <DIR>] <PREFIX> <FIELD> [ARGS...]
 python3 lib/tracker_config.py ticket-line <KEY>
 ```
+
+`run --cwd <DIR>` runs the command in `<DIR>` (before `<PREFIX>`, like `--config`). A command that finds its repo from its working directory, such as one backed by the repo's own issues, writes to that repo, so the flow's comment, assign and transition calls always pass the checkout.
 
 Fields, one per prefix:
 
@@ -119,7 +121,7 @@ Observed 2026-09-30: the visualize server can register only under a hashed `mcp_
 
 ## Install (teammate)
 
-See [`README.md`](../README.md) → Installation for how to install (GitHub is the only documented route).
+See [`README.md`](../README.md) → Installation for how to install.
 
 ## Local dev refresh
 

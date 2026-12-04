@@ -123,6 +123,21 @@ def test_timeout_returns_empty(tmp_path):
     assert out == ""
 
 
+def test_plugin_root_placeholder_resolves_to_running_copy(tmp_path):
+    root = tmp_path / "plugin"
+    (root / "lib").mkdir(parents=True)
+    (root / "private").mkdir()
+    for src in (LIB, TC):
+        shutil.copy(src, root / "lib" / src.name)
+    shutil.copy(FAKE_SCOPE_CMD, root / "private" / FAKE_SCOPE_CMD.name)
+    cfg = _tracker_config(tmp_path, f"{sys.executable} {{plugin_root}}/private/{FAKE_SCOPE_CMD.name}")
+    env = dict(os.environ, SIMO_DEV_TRACKER_CONFIG=str(cfg))
+    result = subprocess.run([sys.executable, str(root / "lib" / LIB.name), "--mode", "light", "--key", "PROJ-7"],
+                            capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stderr
+    assert "PROJ-7: Canned summary" in result.stdout
+
+
 def test_ansi_codes_are_stripped(tmp_path):
     FAKE_ANSI = Path(__file__).parent / "fixtures" / "fake_jira_ansi.py"
     cfg = _tracker_config(tmp_path, f"{sys.executable} {_cache_safe_path(tmp_path, FAKE_ANSI)}")

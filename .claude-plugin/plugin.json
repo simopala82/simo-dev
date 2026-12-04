@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "simo-dev",
-  "version": "0.1.328",
+  "version": "0.1.333",
   "description": "Personal end-to-end dev flow: intake, plan, review, MR, follow-up, merge, tracking.",
   "author": { "name": "Simone Palazzo", "email": "simone.palazzo@gmail.com" },
   "skills": ["./skills/"]

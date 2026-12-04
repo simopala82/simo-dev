@@ -110,8 +110,9 @@ create
   stays 0): flow_telemetry.py event gate=mr_created answer=created, the CodeReview transition.
 
 transition
-  tracker_config.py run <PREFIX> transition_cmd <KEY> CodeReview --leaf-only --sync-parent
-  --clear-blocked; KEY = mr_ctx.json branch_meta.jira_key (empty under DEV_FLOW_NO_TRACKER or
+  tracker_config.py run --cwd W <PREFIX> transition_cmd <KEY> CodeReview --leaf-only
+  --sync-parent --clear-blocked (in W: a binding that resolves the repo from its cwd writes to W's);
+  KEY = mr_ctx.json branch_meta.jira_key (empty under DEV_FLOW_NO_TRACKER or
   .claude/no-tracker -> `transition: skipped (no ticket key)`). Idempotent, forward-only,
   best-effort: any non-zero (a --leaf-only refusal on an umbrella, a --sync-parent exit 7 when the
   parent has every sub-task at/past Done) -> `warning:`, rc 0. `tracker_config.py run` also exits 0
@@ -423,20 +424,21 @@ def view_mr(repo: str, kind: str, branch: str) -> dict | None:
     return view
 
 
-def transition(tmp: Path) -> None:
+def transition(repo: str, tmp: Path) -> None:
     ctx = read_json(tmp / "mr_ctx.json")
     if not isinstance(ctx, dict):
         put("warning", f"transition skipped: {tmp}/mr_ctx.json unreadable")
         return
-    codereview(field(ctx, "branch_meta", "jira_key"))
+    codereview(field(ctx, "branch_meta", "jira_key"), repo)
 
 
-def codereview(key: str) -> None:
-    """The CodeReview transition of <key>: idempotent, forward-only, best-effort."""
+def codereview(key: str, repo: str) -> None:
+    """The CodeReview transition of <key>, run in <repo>: idempotent, forward-only, best-effort."""
     if not key:
         put("transition", "skipped (no ticket key)")
         return
-    res = sib("tracker_config.py", "run", key.split("-", 1)[0], "transition_cmd", key, "CodeReview", *CODEREVIEW_FLAGS)
+    res = sib("tracker_config.py", "run", "--cwd", repo, key.split("-", 1)[0], "transition_cmd", key, "CodeReview",
+              *CODEREVIEW_FLAGS)
     sys.stderr.write(res.stdout or "")
     if res.returncode != 0:
         put("warning", f"transition_cmd failed for {key} -> CodeReview (rc {res.returncode}, continuing)")
@@ -449,7 +451,7 @@ def after_create(repo: str, tmp: Path) -> None:
                 "--field", "gate=mr_created", "--field", "answer=created")
     if event.returncode != 0:
         put("warning", f"flow_telemetry.py event failed (rc {event.returncode}, continuing)")
-    transition(tmp)
+    transition(repo, tmp)
 
 
 def create(repo: str, branch: str, forge_arg: str) -> int:
@@ -524,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
             return create(repo, branch, args.forge)
         tmp = mrtmp_path(repo, branch)
         if args.cmd == "transition":
-            transition(tmp)
+            transition(repo, tmp)
             return 0
         tmp.mkdir(parents=True, exist_ok=True)
         put("mrtmp", tmp)

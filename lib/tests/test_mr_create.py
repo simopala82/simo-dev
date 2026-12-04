@@ -199,6 +199,13 @@ class Repo:
         self.tracker("PROJ", "transition_cmd", f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))}")
         return log
 
+    def transition_cwd_stub(self):
+        seen = self.tmp / "transition_cwd.txt"
+        stub = self.tmp / "transition_cwd.py"
+        stub.write_text(f"import os\nopen({str(seen)!r}, 'w').write(os.getcwd())\n")
+        self.tracker("PROJ", "transition_cmd", f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))}")
+        return seen
+
     def write_mrtmp(self, title="t", target="master", body="b", draft=None, key=""):
         m = self.mrtmp
         m.mkdir(parents=True, exist_ok=True)
@@ -785,6 +792,16 @@ def test_transition_subcommand_runs_codereview_alone(repo):
     assert log.read_text().split() == ["PROJ-12", "CodeReview", "--leaf-only", "--sync-parent", "--clear-blocked"]
     assert out["transition"] == "PROJ-12 -> CodeReview"
     assert repo.calls() == []
+
+
+@pytest.mark.parametrize("cmd", ["transition", "create"])
+def test_codereview_transition_runs_in_the_worktree(repo, cmd):
+    seen = repo.transition_cwd_stub()
+    repo.write_mrtmp(key="PROJ-12")
+    rc, out, p = repo.run(cmd)
+    assert rc == 0, p.stdout + p.stderr
+    assert out["transition"] == "PROJ-12 -> CodeReview"
+    assert seen.read_text() == str(Path(repo.work).resolve())
 
 
 def test_transition_without_context_warns(repo):

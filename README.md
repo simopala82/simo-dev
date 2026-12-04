@@ -65,13 +65,15 @@ A few rules it relies on hold outside any skill too, so they belong in **your ow
 `CLAUDE.md`, not in the plugin package: Claude Code loads `CLAUDE.md` on every turn, a skill body
 only when the skill runs.
 
-1. **Required headings.** Your own `CLAUDE.md` needs rule text under (or clearly matching) each
-   of these headings: `Worktrees`, `Worktree cwd gotcha`, `Repo name from a worktree`. This list
-   isn't guaranteed exhaustive — grep the plugin source for `CLAUDE.md` and fold in any
-   newly-referenced heading before trusting it as complete.
-2. **Rules with no heading to grep for**: the spawn `cwd` rule and the merge / force-push
-   permission gates. Copy them from wherever your own conventions already state them, or write
-   them fresh.
+1. **Headings the skills refer to.** task-intake follows your `Worktrees` and `Worktree cwd gotcha`
+   sections when present, and the `guide` skill points to them. Write them in your own words:
+   - `Worktrees`: one worktree per task, at `<repo>/.worktrees/<name>`.
+   - `Worktree cwd gotcha`: substitute the worktree's absolute path literally (`git -C "<path>"`)
+     in every command, never `cd` to set context.
+2. **Rules with no heading**: the merge / force-push permission gates, your ticket
+   rules if you use a tracker (task-intake reads them before it touches a ticket), and where a
+   spawned session starts (its `cwd`). Copy them from wherever your own conventions already state
+   them, or write them fresh.
 3. **The In-scope improvement rule** — always-on, since it also governs edits made outside any
    skill:
 
@@ -91,7 +93,7 @@ only when the skill runs.
   directly as a Claude Code marketplace (see Installation → Install from GitHub above)
 - `docs/canonical-flow.md` — full operational detail (see above)
 - `hooks/` — hooks wired from your own `settings.json`: skill-invocation logger that also writes the task's flow events, idle-reuse warning
-- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py`, a local HTML dashboard of the flow events (status of each task, running, stale or done, then timeline and tokens per task, and the sessions that ran simo-dev skills without a task as untracked runs; see `docs/canonical-flow.md` "Dev-flow journal and dashboard")
+- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py`, a local HTML dashboard of the flow events (status of each task, running, stale or done, then timeline and tokens per task, and the sessions that ran simo-dev skills without a task as untracked runs; see `docs/canonical-flow.md` "Dev-flow journal and dashboard"). Build it with `python3 <plugin dir>/lib/flow_dashboard.py` (`<plugin dir>` is `~/.claude/plugins/cache/<marketplace>/simo-dev/<version>` for a marketplace install) and open `~/.claude/state/dev-flow-dashboard.html`; it shows only this machine's tasks and is rebuilt only when that command runs again
 - `skills/*/SKILL.md` — one directory per skill (see reference table below)
 
 To modify this plugin's source and have Claude Code pick up the change, bump the version in

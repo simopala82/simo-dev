@@ -503,6 +503,19 @@ def test_transition_runs_with_the_codereview_flags(repo):
     assert log.read_text().split() == [key, "CodeReview", "--leaf-only", "--sync-parent", "--clear-blocked"]
 
 
+def test_transition_runs_in_the_worktree(repo):
+    repo.use_key()
+    seen = repo.tmp / "transition_cwd.txt"
+    stub = repo.tmp / "transition_cwd.py"
+    stub.write_text(f"import os\nopen({str(seen)!r}, 'w').write(os.getcwd())\n")
+    subprocess.run([sys.executable, str(LIB / "tracker_config.py"), "set", "PROJ", "transition_cmd",
+                    f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))}"],
+                   env=repo.env, check=True, capture_output=True)
+    rc, out, _ = repo.run("detect")
+    assert rc == 0 and "transition" in out
+    assert seen.read_text() == str(Path(repo.work).resolve())
+
+
 def test_transition_failure_only_warns(repo):
     repo.use_key()
     repo.transition_stub(rc=7)

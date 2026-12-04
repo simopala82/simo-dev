@@ -22,13 +22,12 @@ DEV_REVIEW_JIRA_TIMEOUT overrides the subprocess timeout (seconds, default 15).
 import argparse
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from tracker_config import config_path, get_field
+from tracker_config import command_argv, config_path, get_field
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -57,7 +56,7 @@ def fetch(mode, key, repo_root, comments):
         return ""
     n = "0" if mode == "light" else str(comments)
     try:
-        argv = shlex.split(cmd) + [key, n]
+        argv = command_argv(cmd) + [key, n]
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=_timeout())
     except (subprocess.TimeoutExpired, OSError, ValueError):
         return ""

@@ -15,7 +15,7 @@ versioned by the user's own dotfiles is outside this script's concern.
 Usage:
     tracker_config.py get <PREFIX> <FIELD> [--config PATH]
     tracker_config.py set <PREFIX> <FIELD> <VALUE> [--config PATH]
-    tracker_config.py run [--config PATH] <PREFIX> <FIELD> [ARGS...]
+    tracker_config.py run [--config PATH] [--cwd DIR] <PREFIX> <FIELD> [ARGS...]
     tracker_config.py ticket-line <KEY> [--config PATH]
 
 FIELD is one of: fetch_skill, transition_cmd, create_skill,
@@ -55,8 +55,8 @@ in the published plugin) implements this contract for JIRA — configure with:
     tracker_config.py set <PREFIX> comment_cmd "python3 <path to jira_comment.py>"
 
 <path to jira_comment.py> must be the plugin's source working tree
-path (same rule as every other field here — see
-_reject_if_pinned_plugin_cache_path), never a
+path or a `{plugin_root}/...` path (see below; same rule as every other
+field here — see _reject_if_pinned_plugin_cache_path), never a
 .claude/plugins/cache/**/<version>/ path; `set` already rejects that
 pattern.
 
@@ -98,6 +98,14 @@ to the ticket description, never touching the author's text — configure with:
 
 Same source-working-tree-path rule as the fields above it.
 
+A `*_cmd` value may write `{plugin_root}` for the root of the plugin copy that
+runs it (this file's parent's parent), resolved at run time by command_argv —
+in `run` and in jira_scope.py — never stored resolved. It is the form for an
+install with no source tree (a marketplace install), where the scripts exist
+only in the versioned cache that `set` refuses to pin:
+
+    tracker_config.py set <PREFIX> transition_cmd "python3 {plugin_root}/private/<script>.py"
+
 `get` prints the value (empty string if the prefix/field is not
 configured) and always exits 0 on a well-formed config — an absent entry
 is a normal outcome, not an error, mirroring derive_ticket_key.py's
@@ -110,17 +118,26 @@ scope_fetch_cmd's shell-side invocation, `run` does the splitting in
 Python so callers never depend on which shell renders the calling
 skill body (a bash `$CMD` expansion is not word-split under zsh).
 `run`'s ARGS positional is greedy (argparse REMAINDER): `--config`
-MUST come before <PREFIX>, not after — placed later it is swallowed
-into ARGS and forwarded to the invoked command instead of being
-parsed as the config override.
+and `--cwd` MUST come before <PREFIX>, not after — placed later they
+are swallowed into ARGS and forwarded to the invoked command instead
+of being parsed.
+
+`run --cwd DIR` runs the command with DIR as its working directory;
+without it the command inherits the caller's. A binding that resolves
+the repo from its cwd (a tracker backed by the repo's own GitHub
+issues: `gh repo view`) writes to whatever repo that cwd belongs to,
+so task-intake's comment, assign and transition calls and
+mr_create.py's CodeReview transition pass their checkout. A DIR that
+is empty or not a directory -> rc 1 before running anything (an
+unconfigured field stays a no-op, rc 0, without checking DIR).
 
 Exit codes:
     0   success (get: value printed, possibly empty; set: written;
         run: command exited 0, or was a no-op; ticket-line: line printed,
         possibly empty)
     1   usage error, the existing config file is not valid JSON, or
-        (run only) the configured command string is malformed or its
-        executable was not found
+        (run only) the configured command string is malformed, its
+        executable was not found, or --cwd names no directory
     2   set: invalid value for a typed field (supports_subtasks wants
         "true"/"false"), or a value that pins a versioned plugin cache
         path (see _reject_if_pinned_plugin_cache_path)
@@ -137,6 +154,9 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+PLUGIN_ROOT_TOKEN = "{plugin_root}"
 
 _PINNED_PLUGIN_CACHE_RE = re.compile(
     r"\.claude/plugins/cache/[^/\s]+/[^/\s]+/\d+\.\d+\.\d+/"
@@ -190,9 +210,9 @@ def _reject_if_pinned_plugin_cache_path(field: str, value: str) -> None:
     print(
         f"tracker_config: refusing to store {field}={value!r} because it contains {match.group(0)!r} — "
         "this pins a versioned plugin cache path. The next plugin release's orphan cleanup deletes that "
-        "directory, turning this field into a silent no-op. Use the plugin's source working tree path "
-        "instead (the same fallback skill bodies use, e.g. $HOME/.claude/local-marketplace/<plugin>/...), "
-        "which stays valid across every release.",
+        "directory, turning this field into a silent no-op. Write {plugin_root}/... instead (resolved to "
+        "the running plugin's folder each time the command runs), or the plugin's source working tree path "
+        "(e.g. $HOME/.claude/local-marketplace/<plugin>/...); both stay valid across every release.",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -217,12 +237,18 @@ def set_field(prefix: str, field: str, value: str, path: Path) -> None:
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
-def run_field(prefix: str, field: str, args: list[str], path: Path) -> int:
+def command_argv(cmd: str) -> list[str]:
+    """shlex-split a configured command, then replace {plugin_root} in each word with
+    the root of the plugin copy running this file. Raises ValueError like shlex.split."""
+    return [word.replace(PLUGIN_ROOT_TOKEN, str(PLUGIN_ROOT)) for word in shlex.split(cmd)]
+
+
+def run_field(prefix: str, field: str, args: list[str], path: Path, cwd: str | None = None) -> int:
     cmd = get_field(prefix, field, path)
     if not cmd:
         return 0
     try:
-        argv = shlex.split(cmd)
+        argv = command_argv(cmd)
     except ValueError as e:
         print(f"tracker_config: {field} value {cmd!r} is not a valid shell command: {e}", file=sys.stderr)
         return 1
@@ -230,8 +256,11 @@ def run_field(prefix: str, field: str, args: list[str], path: Path) -> int:
         print(f"tracker_config: {field} value {cmd!r} is not a valid shell command: no command word", file=sys.stderr)
         return 1
     argv += args
+    if cwd is not None and (not cwd or not Path(cwd).is_dir()):
+        print(f"tracker_config: {field}: --cwd {cwd!r} is not a directory", file=sys.stderr)
+        return 1
     try:
-        proc = subprocess.run(argv)
+        proc = subprocess.run(argv, cwd=cwd)
     except FileNotFoundError as e:
         print(f"tracker_config: {field} command {argv[0]!r} not found: {e}", file=sys.stderr)
         return 1
@@ -269,6 +298,7 @@ def main(argv: list[str]) -> int:
     r.add_argument("prefix")
     r.add_argument("field", choices=FIELDS)
     r.add_argument("--config", help="override the config path (tests only)")
+    r.add_argument("--cwd", help="working directory of the invoked command (default: inherited)")
     r.add_argument("args", nargs=argparse.REMAINDER)
 
     t = sub.add_parser("ticket-line")
@@ -287,7 +317,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     if args.cmd == "run":
-        return run_field(args.prefix, args.field, args.args, path)
+        return run_field(args.prefix, args.field, args.args, path, cwd=args.cwd)
 
     set_field(args.prefix, args.field, args.value, path)
     return 0

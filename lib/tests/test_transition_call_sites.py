@@ -46,6 +46,29 @@ def test_lite_post_merge_site_clears_blocked():
     assert CODEREVIEW_FLAGS in line
 
 
+REPO_BOUND = ('assign_cmd "', 'transition_cmd "', 'post_tracker_comment.py"')
+
+
+def repo_bound_sites():
+    sites = []
+    for path in sorted((PLUGIN_ROOT / "skills").rglob("*.md")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if any(m in line for m in REPO_BOUND):
+                sites.append((path.relative_to(PLUGIN_ROOT).as_posix(), line))
+    return sites
+
+
+def test_repo_bound_md_sites_pass_the_repo_dir():
+    """A GitHub-Issues binding resolves the repo from its cwd: every comment/assign/transition call
+    site names the checkout with `--cwd`, never the Bash tool's ambient cwd."""
+    sites = repo_bound_sites()
+    assert Counter(p for p, _ in sites) == {INTAKE: 3}
+    for _, line in sites:
+        runs = line.count('assign_cmd "') + line.count('transition_cmd "')
+        assert line.count('tracker_config.py" run --cwd "<') == runs, line
+        assert line.count('post_tracker_comment.py"') == line.count('post_tracker_comment.py" --cwd "<'), line
+
+
 def test_codereview_site_is_the_script():
     """The post-push CodeReview call lives in lib/mr_create.py, outside the `skills/**/*.md` scan."""
     script = PLUGIN_ROOT / "lib" / "mr_create.py"
