@@ -47,3 +47,11 @@ def test_the_mr_state_guard_call_names_a_real_script_and_flag():
     rest = text.split('python3 "$G"', 1)[1].split("\n", 1)[0]
     for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest):
         assert f'"{flag}"' in (PLUGIN / "lib" / "check_mr_state.py").read_text(encoding="utf-8"), flag
+
+
+def test_phase_6_mockup_pointer_has_its_definition():
+    assert "the approved mockup (`lib/mockup.md`, \"Gate and after\"" in _text()
+    gate = (INTAKE / "lib" / "mockup.md").read_text(encoding="utf-8").split("## Gate and after", 1)[1]
+    definition = gate.split("- The approved mockup:", 1)[1].split("\n", 1)[0]
+    for phrase in ("`<TASK>-mockup.html`", "grill-me design mode", "`docs/specs/…-mockup.html`", "that the task's diff from `origin/<base>` adds", "under `<WT>`", "staged", "Under autorun: park"):
+        assert phrase in definition, phrase

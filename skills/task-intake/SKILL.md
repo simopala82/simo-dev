@@ -19,9 +19,11 @@ Phases run in order. **GATE** = stop, ask, wait for the user's answer. Arguments
 
 ## Scripts
 
-`$R` is the plugin root: every Bash call that uses it starts with the `R=` line of phase 1's block (shell variables die between calls). `STOP:` → report it and ask. `ASK:` → ask, then re-run with the flag it names. An unexpected rc → read the script's docstring. A `flow_telemetry.py` failure is one line in chat, never a stop.
+`$R` is the plugin root: every Bash call that uses it starts with the `R=` line of phase 1's block. `STOP:` → report it and ask. `ASK:` → ask, then re-run with the flag it names. An unexpected rc → read the script's docstring. A `flow_telemetry.py` failure is one line in chat, never a stop.
 
 Ticket comment `<name>`: with a ticket key and not under phase 3's no-tracker skip, body in a temp file (first line `<name>`, plain English, `*` bullets), `python3 "$R/lib/post_tracker_comment.py" --cwd "<WT>" "<KEY>" "<file>"` (`<TOP>` before phase 5), announce `<name>: <its last stdout line>`.
+
+Phase entry, first entering 2-3 `direction`, 4 `plan` unless small, 5-6 `implement`, 7 `review`, 8 `mr`, 9 `followup`, 10-11 `merge`: `python3 "$R/lib/flow_telemetry.py" event --type step_start --task "<TASK>" --field skill=simo-dev:task-intake/<name>` (a dashboard step), then `mcp__ccd_session__mark_chapter` titled `<Name>` capitalized (no schema after one `ToolSearch` → skip for the task).
 
 ## 1. Start
 
@@ -44,7 +46,7 @@ Gate events below use `python3 "$R/lib/flow_telemetry.py" event --type gate --ta
 
 ## 3. Direction (GATE)
 
-Present, short: what you understood; approach and alternatives, with a recommendation; files; risks; tests; acceptance criteria (3-6 `- ` bullets, each true/false on the finished work); whether it is small (phase 4).
+Present, short: what you understood; approach and alternatives, with a recommendation; files; risks; tests; acceptance criteria (3-6 `- ` bullets, each true/false on the finished work); whether it is small (phase 4); a UI change: its mockup (`lib/mockup.md`).
 
 Ticket in the same message:
 - Existing ticket: say that on "go" you assign it to the user, move it to In Progress and write to it (below), as the ticket rules allow.
@@ -81,11 +83,11 @@ Then: `git -C "<WT>" rev-parse --show-toplevel` must print `<WT>`; part 1 carrie
 
 ## 6. Implement and test
 
-Follow the approved direction and plan; anything outside them → ask first. Testable behavior: failing test first, then the code. Run tests with absolute paths into `<WT>`; claim green only from a run after the last edit.
+Follow the approved direction, plan and mockup (`lib/mockup.md`); anything outside them → ask first. Testable behavior: failing test first, then the code. Not small: then `simplify` only on files changed from `origin/<base>` or untracked; no such skill → `simplify: skipped`. Run tests with absolute paths into `<WT>`; claim green only from a run after the last edit.
 
 ## 7. Review (at most 3 rounds)
 
-Commit first, then dispatch the `simo-dev:code-reviewer` agent (it runs on the session's model) and change no file, commit nothing, until its result arrives. Prompt: first line `REPO: <WT>`, then the base, the task in 2-3 lines, and "review `git -C "<WT>" diff origin/<base>...HEAD`; emit severity-tagged findings".
+Commit first, then dispatch the `simo-dev:code-reviewer` agent and change no file, commit nothing, until its result arrives. Prompt: first line `REPO: <WT>`, then the base, the task in 2-3 lines, and "review `git -C "<WT>" diff origin/<base>...HEAD`; emit severity-tagged findings".
 
 Verify each finding first (the plugin root's `agents/code-reviewer.md`, "For the caller"). Fix every medium-or-worse finding, or reject one with a reason you tell the user; commit the fixes. Round 2 only when round 1 changed code; round 3 only when you fixed a medium-or-worse round-2 finding. Record `gate=review answer=<rounds>-<clean|open>`.
 

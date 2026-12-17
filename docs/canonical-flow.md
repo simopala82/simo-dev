@@ -1,10 +1,10 @@
 # Canonical task flow
 
-The end-to-end flow for a task is one skill, `simo-dev:task-intake` (`skills/task-intake/SKILL.md`, started with `/simo-dev:task-intake`). Its phases: start (resume check, task telemetry), context, direction (gate), plan (gate unless small; on a file past about 8 steps, `lib/plan-file.md`), worktree and branch, implement and test, review (`simo-dev:code-reviewer`, at most 3 rounds), push and MR, follow-up (pipeline and comments), merge (gate), tracking and close. Rare branches live in its `lib/*.md` (resume, split, plan file, carry) and are read only when they apply.
+The end-to-end flow for a task is one skill, `simo-dev:task-intake` (`skills/task-intake/SKILL.md`, started with `/simo-dev:task-intake`). Its phases: start (resume check, task telemetry), context, direction (gate), plan (gate unless small; on a file past about 8 steps, `skills/task-intake/lib/plan-file.md`), worktree and branch, implement and test (then a `simplify` pass on the task's files, unless small), review (`simo-dev:code-reviewer`, at most 3 rounds), push and MR, follow-up (pipeline and comments), merge (gate), tracking and close. Rare branches live in its `skills/task-intake/lib/*.md` (resume, split, plan file, carry, mockup) and are read only when they apply.
 
 The full flow of earlier versions (a longer `task-intake` with its `plan-write`, `plan-execute`, `review-loop`, `commit`, `mr-followup` and `afk` chain, the "flow active" flag and its hooks) was removed in 0.1.318; read it from git history when needed. Its tasks still show in the journal and the dashboard.
 
-Unattended mode: `simo-dev:autorun-task-intake` (`skills/autorun-task-intake/SKILL.md`, launched as `/loop simo-dev:autorun-task-intake`) drives task-intake and answers its gates up to the merge gate, which stays the user's. `lib/autorun_state.py` keeps its per-repo+branch liveness state (a stop leaves a tombstone a queued wakeup honors) and its per-task decision notes, read for the recap at the park. Its gate events carry `skill=simo-dev:autorun-task-intake`.
+Unattended mode: `simo-dev:autorun-task-intake` (`skills/autorun-task-intake/SKILL.md`, launched as `/loop simo-dev:autorun-task-intake`) drives task-intake and answers its gates up to the merge gate, which stays the user's. `lib/autorun_state.py` keeps its per-repo+branch liveness state (a stop leaves a tombstone a queued wakeup honors) and its per-task decision notes, read for the recap at the park. Its gate events carry `skill=simo-dev:autorun-task-intake`. With a plan file, phase 6 hands each plan task to a subagent (brief: `skills/autorun-task-intake/step-agent.md`).
 
 Hooks that run from the source tree (entries in the user's `~/.claude/settings.json`): `hooks/skill_logger.py` (every Skill call: the `step_start` flow events) and `hooks/reuse_warn.py` (warns once when a session whose task ended gets a prompt after more than an hour idle: new work is cheaper in a new session).
 
@@ -29,13 +29,13 @@ Fields, one per prefix:
 
 - `fetch_skill` — resolves a ticket's title/description/AC/status/links given its key (phase 2, when `scope_fetch_cmd` prints nothing).
 - `transition_cmd` — invoked with the ticket key and a target state to move it forward (see above). It may also receive trailing flags (`--leaf-only`, `--sync-parent`, `--clear-blocked`) and must accept any it has no concept for. Exit code 8 is reserved for "ticket left untouched because it is Blocked".
-- `create_skill` — creates a new ticket (phase 3, and sub-tasks in `lib/split.md`).
+- `create_skill` — creates a new ticket (phase 3, and sub-tasks in `skills/task-intake/lib/split.md`).
 - `supports_subtasks` — `true`/`false`; gates automated sub-task creation for cross-repo/team work.
 - `post_merge_state` — the state a ticket lands on post-merge; defaults to `Ready for Testing` when unset.
 - `scope_fetch_cmd` — prints ticket-view text: phase 2's fetch and `lib/jira_scope.py`; `-` means explicitly declined, treated the same as unconfigured.
 - `requirements_review_cmd` — writes the acceptance criteria back to the ticket (`lib/post_requirements_review.py`, phase 3).
 - `comment_cmd` — invoked as `<CMD> <key> <body-file>`; posts the file as one ticket comment. Every gate comment the flow posts goes through it (`lib/post_tracker_comment.py`).
-- `link_cmd` — invoked as `<CMD> <blocked-key> <blocker-key>`; records a "blocked by" link, already-linked counts as success (`lib/split.md`).
+- `link_cmd` — invoked as `<CMD> <blocked-key> <blocker-key>`; records a "blocked by" link, already-linked counts as success (`skills/task-intake/lib/split.md`).
 - `assign_cmd` — invoked as `<CMD> <key>`; assigns the ticket to the current user, idempotent (phase 3).
 - `pr_body_ticket_line` — a template, not a command: `{key}` and `{number}` (the digits after the key's last dash) are substituted and the line is appended to the MR/PR body `lib/mr_create.py body` generates. Typical value for a tracker backed by the same repo's issues: `Closes #{number}`, so the forge closes the issue on merge. A key not ending in `-<digits>` gets no line. Preview with `ticket-line <KEY>`.
 - `browse_url` — a template, not a command: one ticket's web page, with `{key}`, `{number}` and `{repo_url}` (the repo's `origin` as an https web URL) substituted, e.g. `https://tracker.example/browse/{key}` or `{repo_url}/issues/{number}`. The flow reads it only through the dashboard (`lib/flow_dashboard.py`, read-only), which links each task's ticket but gives no link for a `{repo_url}` template, since it does not know the repo's `origin`; tools outside the flow (a status line) use it to link a branch's ticket. Unconfigured → no link.
@@ -72,12 +72,12 @@ python3 lib/repo_config.py set git.example.com/team/app release_skill my-plugin:
 
 ## Subagents
 
-- `simo-dev:code-reviewer` is dispatched by task-intake phase 7 and, on the user's request, by its plan-file critique (`lib/plan-file.md`). It has no `model:` pin, so it runs on the session's model. It pins `effort: high` in its frontmatter and denies `Edit`/`Write`/`NotebookEdit` (Bash stays). Per the subagent docs the pin overrides the session's effort, so it would also lower the reviewer under an `xhigh`/`max` session (per docs, not measured). The caller's rules (no edits until its findings arrive, since it may run in the background; verify each finding before applying it) live in the agent's own definition.
+- `simo-dev:code-reviewer` is dispatched by task-intake phase 7 and, on the user's request, by its plan-file critique (`skills/task-intake/lib/plan-file.md`). It has no `model:` pin, so it runs on the session's model. It pins `effort: high` in its frontmatter and denies `Edit`/`Write`/`NotebookEdit` (Bash stays). Per the subagent docs the pin overrides the session's effort, so it would also lower the reviewer under an `xhigh`/`max` session (per docs, not measured). The caller's rules (no edits until its findings arrive, since it may run in the background; verify each finding before applying it) live in the agent's own definition.
 - Every subagent this plugin dispatches works in-line within its own turn and returns its findings as its final message — never its own `Agent` children, never `run_in_background`: a subagent can't await its background children. It also inherits the caller's Scratchpad directory, so a throwaway script it writes there can overwrite the caller's: the reviewer agent carries a `mktemp -d` rule in its definition, and a new dispatch site needs the same line in its prompt.
 
 ## Dev-flow journal and dashboard
 
-Each task is a stream of **flow events** (`lib/flow_telemetry.py`) in `~/.claude/state/dev-flow/<task-id>.jsonl`. task-intake phase 1 mints the task ID (`<YYYYMMDDTHHMM>-<session8>`, `start --variant lite`) and the session holds it in `<dir>/adopted/<session-id>`; tasks of the retired full flow were held by `lib/flow_state.py`'s session flag and worktree marker, still read by `current`. Events: `step_start` (the Skill hook), `task_bound` (ticket, branch, repo — phase 5), `gate` (direction, plan, review, merge, MR creation, resume, `handoff=released` when `close` ends a session's share of the task), `outcome` and `attribution` (phase 11), and `task_link` (`parent`, from `start --parent-task`). An event holds names, short answers, counts and times — never prompts, code or diffs; `outcome` alone carries three short summaries (task, friction, notes).
+Each task is a stream of **flow events** (`lib/flow_telemetry.py`) in `~/.claude/state/dev-flow/<task-id>.jsonl`. task-intake phase 1 mints the task ID (`<YYYYMMDDTHHMM>-<session8>`, `start --variant lite`) and the session holds it in `<dir>/adopted/<session-id>`; tasks of the retired full flow were held by `lib/flow_state.py`'s session flag and worktree marker, still read by `current`. Events: `step_start` (the Skill hook, and task-intake's phase entries as `simo-dev:task-intake/<phase>`: each phase is a step of its own), `task_bound` (ticket, branch, repo — phase 5), `gate` (direction, plan, review, merge, MR creation, resume, `handoff=released` when `close` ends a session's share of the task), `outcome` and `attribution` (phase 11), and `task_link` (`parent`, from `start --parent-task`). An event holds names, short answers, counts and times — never prompts, code or diffs; `outcome` alone carries three short summaries (task, friction, notes).
 
 Writing the `outcome` attributes the task's tokens from its sessions' transcripts (main thread plus subagents, deduped by `message.id`, inside the task's time window; `lib/transcript_usage.py`), each record priced at its own model's list price. `flow_telemetry.py render` regenerates `~/.claude/state/dev-flow-journal.md` whole from every task file: the journal is a view, edit the events, never the file. Session and unfinished task files untouched for 90 days are pruned; finished tasks stay.
 
@@ -96,7 +96,7 @@ An **In-scope improvement** is a change beyond the literal request that touches 
 
 ## Code review severity
 
-Used by task-intake phase 7 and its plan-file critique (`lib/plan-file.md`).
+Used by task-intake phase 7 and its plan-file critique (`skills/task-intake/lib/plan-file.md`).
 
 - `low` — style/cosmetic. On a file in the diff, applied per "In-scope improvements"; otherwise informational.
 - `medium` — code smell, missing test coverage, minor bug, perf concern. Fixed, or rejected with a reason told to the user.

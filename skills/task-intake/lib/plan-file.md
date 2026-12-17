@@ -45,9 +45,9 @@ Example values:
 - Excel export.
 ```
 
-- `**Task:**` is phase 1's `<TASK>`, kept for a later resume; it also marks the plan as task-intake's, the only kind whose ticks a resume reads. `### Task N:` headings; `**Files:**` bullets (`- Create:` / `- Modify:` / `- Test:`) with literal repo-relative paths, never `<P>/…`; one `- [ ]` per action, with the check that proves it. `lib/plan_summary.py` parses this shape, `lib/check_base_freshness.py --plan-files` takes its Files bullets, `lib/resume_point.py` finds a plan the branch adds under `docs/plans/` and proposes its first unticked step.
+- `**Task:**` is phase 1's `<TASK>`, kept for a later resume; it also marks the plan as task-intake's, the only kind whose ticks a resume reads. `### Task N:` headings; `**Files:**` bullets (`- Create:` / `- Modify:` / `- Test:`) with literal repo-relative paths, never `<P>/…`; one `- [ ]` per action, with the check that proves it. `$R/lib/plan_summary.py` parses this shape, `$R/lib/check_base_freshness.py --plan-files` takes its Files bullets, `$R/lib/resume_point.py` finds a plan the branch adds under `docs/plans/` and proposes its first unticked step.
 - A prose edit names the spot (a heading, an option, a command) and what must change, never the final wording.
-- `**MR draft:** yes` (the bare word, in the header block next to `**Base:**`) only in a committed plan whose MR must open as Draft: `lib/mr_create.py prepare` reads it there.
+- `**MR draft:** yes` (the bare word, in the header block next to `**Base:**`) only in a committed plan whose MR must open as Draft: `$R/lib/mr_create.py prepare` reads it there.
 
 ## Gate
 

@@ -60,7 +60,7 @@ subagents, deduped by message.id, lib/transcript_usage.py) per step, inside the 
 time window, and appends an `attribution` event whose `by_step` replaces the old
 per-transcript-skill grouping. The step model (`step_marks`, `split_by_step`), shared
 with lib/flow_dashboard.py and the journal: per session a step opens at each step_start
-of a flow step (STEP_SKILLS; any other skill is a helper and its cost stays on the step
+of a flow step (STEP_SKILLS, or a task-intake phase: PHASE_PREFIX; any other skill is a helper and its cost stays on the step
 that called it, unless the session has no step yet), and at a retry of a flow step other than the open one (the flow went
 back to it). A skill has no end signal, so one gate opens a step: the `review_exit` of
 commit's pre-flight review-loop reopens commit.
@@ -314,7 +314,10 @@ def prune(directory: Path, now: float | None = None) -> None:
             pass
 
 
-MR_STEPS = frozenset({"simo-dev:commit", "simo-dev:mr-followup"})
+# task-intake records each phase it enters as a step_start of `<PHASE_PREFIX><phase>`, so its phases are steps.
+PHASE_PREFIX = "simo-dev:task-intake/"
+MR_STEPS = frozenset({"simo-dev:commit", "simo-dev:mr-followup",
+                      *(PHASE_PREFIX + phase for phase in ("mr", "followup", "merge"))})
 # The intake label of `start` (the skill's name), the one tasks carried before 0.1.320, then the
 # label of the gates autorun-task-intake answers in task-intake's place.
 INTAKE_LABELS = ("simo-dev:task-intake", "simo-dev:task-intake-lite", "simo-dev:autorun-task-intake")
@@ -324,7 +327,7 @@ def _supersede(old: str, session: str, new: str) -> None:
     """Close `old` with a `superseded` outcome, dated now like the handoff gate that follows it, so
     the work up to the new start stays in its cost window; the journal shows it at the next
     render. Skipped when it has an outcome, may have an MR (an `mr_created` gate, a commit or
-    mr-followup step, or a task-intake review or merge gate: some MR paths record no gate;
+    mr-followup step, a task-intake mr, followup or merge phase, or a task-intake review or merge gate: some MR paths record no gate;
     the merge card or reconcile closes it, which an outcome would stop) or has another
     session's events (a task another session shares, e.g. a hand-off child, is only released and
     stays open)."""
@@ -405,13 +408,13 @@ def _plus(a: dict, b: dict) -> dict:
 COMMIT, REVIEW_LOOP = "simo-dev:commit", "simo-dev:review-loop"
 # The skills that open a step. Any other skill is a helper of the step that called it (a
 # reviewer dispatch, a project skill): its step_start event is kept, its cost stays there.
-# Only task-intake's current label opens a step. Its lite label (tasks before 0.1.320) is a helper
+# Only task-intake's current label, and each phase it records (PHASE_PREFIX) unless already open, opens a step. Its lite label (tasks before 0.1.320) is a helper
 # unless first in the session, so a second task started there booked on the step already open.
 STEP_SKILLS = LEGACY_STEPS | {"simo-dev:task-intake", "simo-dev:grill-me"}
 
 
 def step_marks(events: list[dict]) -> dict[str, list[tuple[datetime, str]]]:
-    """Per session, when each step opens, oldest first: a step_start of a STEP_SKILLS skill, or a
+    """Per session, when each step opens, oldest first: a step_start of a STEP_SKILLS skill or task-intake phase, or a
     retry of one that is not the step open in that session (the flow went back to it). Any other
     skill opens a step only when the session has none yet: there is no caller to book it on (a
     session outside a task that ran only `mr-review`). A skill has no end signal, so one gate
@@ -426,7 +429,7 @@ def step_marks(events: list[dict]) -> dict[str, list[tuple[datetime, str]]]:
             continue
         marks = out.setdefault(sid, [])
         opened = marks[-1][1] if marks else ""
-        if (kind == "step_start" and (skill in STEP_SKILLS or not marks)) or (
+        if (kind == "step_start" and (skill in STEP_SKILLS or not marks or skill.startswith(PHASE_PREFIX) and opened != skill)) or (
                 kind == "retry" and skill in STEP_SKILLS and opened != skill):
             if skill == REVIEW_LOOP and opened == COMMIT:
                 preflight.add(sid)

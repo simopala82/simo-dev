@@ -7,7 +7,7 @@ description: Use when the user wants to spin off a follow-up into its own sessio
 
 Turns "spawn a task for X" into a started session (or a proposal card) without asking the user to dictate fields. Infer everything from context; ask back only when truly ambiguous.
 
-Not for an In-scope improvement (`docs/canonical-flow.md` "In-scope improvements") or a fix that takes seconds here: do those in this session.
+Not for an In-scope improvement (`${CLAUDE_PLUGIN_ROOT}/docs/canonical-flow.md` "In-scope improvements") or a fix that takes seconds here: do those in this session.
 
 ## The brief (`prompt`)
 
@@ -17,7 +17,7 @@ The new session has no memory of this conversation. Write it so the session owns
 - **Files / area**: paths, identifiers, repro steps, what was already ruled out.
 - **Done**: how the session knows it has finished (tests green, MR ready, a file written).
 
-A development task on a repo: the prompt tells the session to invoke `simo-dev:task-intake` with the Skill tool, the task as its argument (a slash line in a prompt never runs); the decisions above feed its direction gate. A cross-repo part of a split umbrella ticket (`skills/task-intake/lib/split.md`): the prompt says to open a sub-task under the umbrella key, not a standalone ticket.
+A development task on a repo: the prompt tells the session to invoke `simo-dev:task-intake` with the Skill tool, the task as its argument (a slash line in a prompt never runs); the decisions above feed its direction gate. A cross-repo part of a split umbrella ticket (`${CLAUDE_PLUGIN_ROOT}/skills/task-intake/lib/split.md`): the prompt says to open a sub-task under the umbrella key, not a standalone ticket.
 
 ## Fields
 

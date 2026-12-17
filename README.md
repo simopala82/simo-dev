@@ -114,7 +114,7 @@ flowchart TD
     GM -.-> DG
     DG --> PG{"Plan gate<br/>(skipped when small)"}
     PG --> WT["Worktree and branch"]
-    WT --> IMP["Implement and test"]
+    WT --> IMP["Implement and test<br/>then simplify (skipped when small)"]
     IMP --> REV["Review<br/>code-reviewer, at most 3 rounds"]
     REV --> MR["Push and MR"]
     MR --> FU["Follow-up<br/>pipeline + comments"]
@@ -143,7 +143,7 @@ journal and the dashboard. Its unattended mode came back as `autorun-task-intake
 
 ### Side skills
 
-- **`autorun-task-intake`** — drives `task-intake` while you are away, answering its gates itself up to the merge gate, which stays yours. Launch as `/loop simo-dev:autorun-task-intake [ticket or task]`; a wakeup resumes it after a usage limit; ask it to stop to take over.
+- **`autorun-task-intake`** — drives `task-intake` while you are away, answering its gates itself up to the merge gate, which stays yours. Launch as `/loop simo-dev:autorun-task-intake [ticket or task]`; with a plan file each plan task runs in its own subagent; a wakeup resumes it after a usage limit; ask it to stop to take over.
 - **`grill-me`** — one-question-per-turn interview to resolve open decisions or produce an approved design spec; reached explicitly or from the direction gate.
 - **`spawn-task`** — writes a session brief (task, files/area, done) and starts the session.
 - **`debug`** — root cause first, fix second, for a bug or failing test whose cause is not known yet.

@@ -2,6 +2,8 @@
 
 Fixed skeleton `simo-dev:grill-me` (Design mode) substitutes content into when a task
 is UX/UI-facing, writing the result to `docs/specs/YYYY-MM-DD-<topic>-mockup.html`.
+`simo-dev:task-intake` uses it at phase 3 for a UI change, writing outside the repo
+(`skills/task-intake/lib/mockup.md`).
 Self-contained, no CDN dependency (unlike `lib/preview_widget.html`, which needs
 `mermaid.js`) — every file produced from this skeleton works fully offline.
 

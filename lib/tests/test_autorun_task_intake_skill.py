@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 SKILL = Path(__file__).resolve().parent.parent.parent / "skills" / "autorun-task-intake" / "SKILL.md"
+STEP_AGENT = SKILL.parent / "step-agent.md"
 LIMIT = 7_000
 
 
@@ -88,3 +89,34 @@ def test_catch_all_for_other_asks():
 
 def test_stop_request_writes_no_arm():
     assert "no `arm`" in _body()
+
+
+def test_phase_6_hands_each_plan_task_to_a_step_agent():
+    assert "the Driver section of this skill's `step-agent.md`" in _body()
+
+
+@pytest.mark.parametrize("section, phrases", [
+    ("## Driver", ["still running", "dispatch nothing", "no `model`", "--untracked-files=all",
+                   "reported under `files:`", "last step that is not dropped yourself",
+                   "second `result failed` note", "not a failure", "neither ticked nor dropped",
+                   "result <done|failed|blocked|cut-off>", "may still be writing",
+                   "approved mockup's absolute path", "\"gate and after\"", "a file grill-me wrote before task 1", "park, before the checks below",
+                   "`[blocker]` it reported, then `result blocked`", "`blocked` at once"]),
+    ("## Agent", ["only task", "absolute paths", "failing test first", "never commit", "never push",
+                  "[fork]", "[deferred]", "[blocker]", "final message", "mktemp -d /tmp/claude_",
+                  "scratchpad directory", "do not contain ` — dropped:`", "discard changes",
+                  "build what it shows", "differ from the mockup"]),
+])
+def test_step_agent_file_states_each_sides_rules(section, phrases):
+    text = STEP_AGENT.read_text(encoding="utf-8")
+    start = text.index(section)
+    nxt = text.find("\n## ", start + 1)
+    part = text[start:nxt if nxt != -1 else None].lower()
+    for phrase in phrases:
+        assert phrase in part, phrase
+
+
+def test_driver_parks_a_blocked_agent_before_the_failure_checks():
+    text = STEP_AGENT.read_text(encoding="utf-8")
+    driver = text[text.index("## Driver"):text.index("## Agent")]
+    assert driver.index("`Task N: blocked` or a `[blocker]`") < driver.index("--untracked-files=all")

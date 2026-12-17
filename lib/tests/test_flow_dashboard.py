@@ -1310,7 +1310,7 @@ def test_charts_average_tokens_and_time_per_task_and_per_step():
     b["steps"] = [_step("simo-dev:review-loop", "2026-01-06T10:00:00Z", 20, 300)]
     untracked = {**_model("session-x", "", 99999, "2026-01-05T10:00:00Z"), "untracked": True, "status": "untracked"}
     page = fd.chart_grid([a, b, c, untracked])
-    assert page.count('<figure class="chart">') == 9
+    assert page.count('<figure class="chart">') == 10
     # two tasks in the week of 01-05 (mean output 2000), none in the week of 01-12, one in the week of 02-16 (over 28 days: weekly)
     assert "week of 2026-01-05 · 2 task(s) · mean 3.0k tokens: input 0 · cache write 0 · cache read 1.0k · output 2.0k" in page
     assert "week of 2026-01-12 · 0 task(s)" in page and "week of 2026-02-16 · 1 task(s)" in page
@@ -1322,9 +1322,28 @@ def test_charts_average_tokens_and_time_per_task_and_per_step():
     assert "1 round(s): 3 merged · 0 other outcome" in page
 
 
+def test_charts_count_tasks_started_by_outcome():
+    merged = _model("T1", "a", 10, "2026-01-05T10:00:00Z")
+    dropped = {**_model("T2", "b", 10, "2026-01-05T12:00:00Z"), "result": "abandoned"}
+    running = {**_model("T3", "c", 10, "2026-01-07T10:00:00Z"), "result": "in progress", "status": "running"}
+    stale = {**_model("T4", "d", 10, "2026-01-07T11:00:00Z"), "result": "in progress", "status": "stale"}
+    archived = {**_model("T6", "f", 10, "2026-01-07T13:00:00Z"), "result": "in progress", "status": "archived"}
+    untracked = {**_model("session-x", "", 10, "2026-01-05T10:00:00Z"), "untracked": True, "status": "untracked"}
+    unpriced = _model("T5", "e", 0, "2026-01-07T12:00:00Z", source="none")
+    page = fd.chart_grid([merged, dropped, running, stale, archived, untracked, unpriced])
+    assert page.index("Tasks started, by day") < page.index("Mean tokens per task")
+    assert "day of 2026-01-05 · 2 task(s): 1 merged · 1 other outcome · 0 open" in page
+    assert "day of 2026-01-06 · 0 task(s): 0 merged · 0 other outcome · 0 open" in page
+    assert "day of 2026-01-07 · 4 task(s): 1 merged · 0 other outcome · 3 open" in page
+
+
+def test_count_scales_step_by_whole_numbers():
+    assert [fd._nice_count(v) for v in (0, 1, 3, 4, 6, 10, 103)] == [4, 4, 4, 4, 8, 12, 120]
+
+
 def test_charts_with_no_tasks_say_so():
     page = fd.chart_grid([])
-    assert page.count("no data yet") == 6 and "<svg" not in page
+    assert page.count("no data yet") == 7 and "<svg" not in page
 
 
 def test_a_short_span_is_charted_by_day():

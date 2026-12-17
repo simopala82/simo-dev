@@ -34,8 +34,8 @@ NOTE
 ## Every turn
 
 - A turn that does not park ends with `arm` (after phase 5) and a fresh `ScheduleWakeup` (prompt `simo-dev:autorun-task-intake (wakeup re-fire, not a user message)`, this prompt and not the `/loop` input verbatim, 1800-3600 s): the switch for a usage limit, which gives no warning mid-turn.
-- After a compaction or a re-fire: `<WT>` and `<TASK>` from context, checked against `notes`; the phase from task-intake's `lib/resume_point.py`; the step from the plan file.
-- Long waits (the code-reviewer in the background, a pipeline poll) end the turn; the task's notification resumes it. While the reviewer runs, change no file and commit nothing.
+- After a compaction or a re-fire: `<WT>` and `<TASK>` from context, checked against `notes`; the phase from `${CLAUDE_PLUGIN_ROOT}/lib/resume_point.py`; the step from the plan file.
+- Long waits (a step agent, the code-reviewer, a pipeline poll) end the turn; the task's notification resumes it. While either agent runs, change no file and commit nothing.
 
 ## Gates
 
@@ -44,9 +44,9 @@ Each answer: task-intake's gate event, with `skill=simo-dev:autorun-task-intake`
 | Phase | Answer |
 |---|---|
 | 3 direction | the recommended approach; no grill-me; no ticket → never create a ticket, note it; existing ticket → phase 3 as written |
-| 4 plan | small → skipped as written; else a plan file (`lib/plan-file.md`), one critique round, fix the medium-or-worse findings the direction settles, the conservative side of the rest, noted, then approve |
+| 4 plan | small → skipped as written; else a plan file (`${CLAUDE_PLUGIN_ROOT}/skills/task-intake/lib/plan-file.md`), one critique round, fix the medium-or-worse findings the direction settles, the conservative side of the rest, noted, then approve |
 | 5 worktree | `ASK:` / `STOP:` → park |
-| 6 implement | a choice the plan leaves open → the most conservative, reversible option, noted `[fork]`; work outside direction and plan → skipped, noted `[deferred]` |
+| 6 implement | a choice the plan leaves open → the most conservative, reversible option, noted `[fork]`; work outside direction and plan → skipped, noted `[deferred]`. Plan file → each `### Task N:` in a step agent: the Driver section of this skill's `step-agent.md` |
 | 7 review | as written |
 | 8 MR | `ASK: scope_fetch_cmd` → answer `-` (skip), noted |
 | 9 follow-up | a failure not ours, a comment that needs a decision, a third fix round → park |

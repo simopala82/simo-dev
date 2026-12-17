@@ -1223,6 +1223,11 @@ def _nice_dur(seconds: float) -> float:
     return next(m for m in (4, 8, 20, 40, 60) if m * 60 >= seconds) * 60
 
 
+def _nice_count(value: float) -> float:
+    """A scale top for counts: four whole-number steps, each a round number."""
+    return 4 * max(1, math.ceil(_nice(value / 4)))
+
+
 def _tok(value: float) -> str:
     return f"{value / 1e6:.1f}M" if value >= 1e6 else f"{value / 1e3:.1f}k" if value >= 1e3 else f"{value:.0f}"
 
@@ -1354,12 +1359,28 @@ def _cache_cols(unit: str, buckets: list) -> list:
 
 
 def chart_grid(models: list[dict]) -> str:
-    """The figures of the Charts view: averages per task and per step, over time and side by side; tracked tasks only."""
+    """The figures of the Charts view: task counts and averages per task and per step, over time and side by side; tracked tasks only."""
     tasks = [m for m in models if not m.get("untracked")]
     priced = [m for m in tasks if m["source"] != "none"]
     done = [m for m in tasks if m["status"] == "done" and m["source"] == "transcripts" and m["start"] and m["end"]]
     token_legend = _legend([(TOKEN_CLASS[k], TOKEN_LABEL[k]) for k in tu.KEYS])
     out = []
+
+    unit, buckets = time_buckets(tasks)
+    title = f"Tasks started, by {unit}"
+    if buckets:
+        cols = []
+        for t, ms in buckets:
+            merged = sum(1 for m in ms if m["status"] == "done" and m["result"] == "merged")
+            other = sum(1 for m in ms if m["status"] == "done") - merged
+            open_ = len(ms) - merged - other
+            cols.append((t.strftime("%m-%d"), [("s0", merged), ("retry", other), ("wait", open_)],
+                         f"{unit} of {t:%Y-%m-%d} · {len(ms)} task(s): {merged} merged · {other} other outcome · {open_} open"))
+        out.append(_figure(title, f"{unit} of the task's start (UTC); open is running, stale or archived",
+                           vbars_svg(cols, lambda v: f"{v:g}", title, 200, nice=_nice_count),
+                           _legend([("s0", "merged"), ("retry", "other outcome"), ("wait", "open")])))
+    else:
+        out.append(_empty(title))
 
     unit, buckets = time_buckets(priced)
     title = f"Mean tokens per task, by {unit}"
@@ -1446,7 +1467,7 @@ def chart_grid(models: list[dict]) -> str:
         cols = [(b, [("s0", counts[b][0]), ("retry", counts[b][1])],
                  f"{b} round(s): {counts[b][0]} merged · {counts[b][1]} other outcome") for b in buckets_r]
         out.append(_figure(title, "done tasks by review-loop + mr-followup rounds",
-                           vbars_svg(cols, lambda v: f"{v:g}", title, 200),
+                           vbars_svg(cols, lambda v: f"{v:g}", title, 200, nice=_nice_count),
                            _legend([("s0", "merged"), ("retry", "other outcome")])))
     else:
         out.append(_empty(title))

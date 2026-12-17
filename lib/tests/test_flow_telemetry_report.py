@@ -286,6 +286,36 @@ def test_a_skill_that_is_not_a_flow_step_opens_no_step_once_the_session_has_one(
         ("simo-dev:plan-execute", 1), ("simo-dev:review-loop", 2), ("simo-dev:mr-review", 0)]
 
 
+def test_each_task_intake_phase_opens_a_step_of_its_own():
+    events = [
+        _ev("10:00", "step_start", "simo-dev:task-intake"),
+        _ev("10:01", "step_start", "simo-dev:task-intake/direction"),
+        _ev("10:05", "gate", "simo-dev:task-intake", gate="direction", answer="go"),
+        _ev("10:06", "step_start", "simo-dev:task-intake/implement"),
+        _ev("10:07", "step_start", "simo-dev:debug"),
+        _ev("10:20", "step_start", "simo-dev:task-intake/review"),
+    ]
+    assert _marks(events) == {"s1": [
+        ("10:00", "simo-dev:task-intake"), ("10:01", "simo-dev:task-intake/direction"),
+        ("10:06", "simo-dev:task-intake/implement"), ("10:20", "simo-dev:task-intake/review")]}
+    rows = ft.split_by_step(ft.step_marks(events), [
+        {"sid": "s1", "ts": "2026-11-09T10:08:00Z", "usage": {"output_tokens": 1}},   # debug helps implement
+        {"sid": "s1", "ts": "2026-11-09T10:25:00Z", "usage": {"output_tokens": 2}}])
+    assert [(r["skill"], r["tokens"]["output_tokens"]) for r in rows if r["tokens"]["output_tokens"]] == [
+        ("simo-dev:task-intake/implement", 1), ("simo-dev:task-intake/review", 2)]
+
+
+def test_a_phase_recorded_twice_in_a_row_stays_one_step():
+    events = [
+        _ev("10:00", "step_start", "simo-dev:task-intake/review"),
+        _ev("10:10", "step_start", "simo-dev:task-intake/review"),   # re-entry after a compaction
+        _ev("10:20", "step_start", "simo-dev:task-intake/mr"),
+        _ev("10:30", "step_start", "simo-dev:task-intake/review", session="s2"),
+    ]
+    assert _marks(events) == {"s1": [("10:00", "simo-dev:task-intake/review"), ("10:20", "simo-dev:task-intake/mr")],
+                              "s2": [("10:30", "simo-dev:task-intake/review")]}
+
+
 PREFLIGHT = [
     _ev("10:00", "step_start", "simo-dev:review-loop"),
     _ev("10:10", "gate", "simo-dev:review-loop", gate="review_exit", answer="clean"),

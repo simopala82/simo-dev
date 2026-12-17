@@ -360,7 +360,8 @@ def test_a_failed_release_does_not_fail_the_new_start(dirs, monkeypatch, capsys)
     assert ft.read_events(tel / f"{first}.jsonl")[-1]["gate"] == "handoff"
 
 
-@pytest.mark.parametrize("skill", ["simo-dev:commit", "simo-dev:mr-followup"])
+@pytest.mark.parametrize("skill", ["simo-dev:commit", "simo-dev:mr-followup",
+                                   "simo-dev:task-intake/mr", "simo-dev:task-intake/followup", "simo-dev:task-intake/merge"])
 def test_a_task_past_its_commit_step_is_left_open(dirs, skill):
     tel, _ = dirs
     first = ft.start("s9", variant="lite", task_id="20261130T1000-s9s9s9s9")
