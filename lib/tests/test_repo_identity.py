@@ -68,3 +68,14 @@ def test_repo_id_without_repo_path_falls_back_to_cwd(tmp_path, monkeypatch):
     _init_repo(repo, "master", origin="git@gitlab.example:team/repo-c.git")
     monkeypatch.chdir(repo)
     assert ri.repo_id() == "gitlab.example/team/repo-c"
+
+
+def test_azure_https_ssh_and_old_addresses_are_one_repo():
+    want = "dev.azure.com/acme/my%20shop/_git/web"
+    for url in ("https://acme@dev.azure.com/acme/My%20Shop/_git/web", "git@ssh.dev.azure.com:v3/acme/My%20Shop/web",
+                "https://acme.visualstudio.com/DefaultCollection/My%20Shop/_git/web", "acme@vs-ssh.visualstudio.com:v3/acme/My%20Shop/web"):
+        assert ri.normalize_url(url) == want, url
+
+
+def test_a_v3_group_on_another_host_is_not_azure():
+    assert ri.normalize_url("git@gitlab.example:v3/a/b/c.git") == "gitlab.example/v3/a/b/c"

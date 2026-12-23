@@ -25,13 +25,16 @@ python3 lib/tracker_config.py ticket-line <KEY>
 
 `run --cwd <DIR>` runs the command in `<DIR>` (before `<PREFIX>`, like `--config`). A command that finds its repo from its working directory, such as one backed by the repo's own issues, writes to that repo, so the flow's comment, assign and transition calls always pass the checkout.
 
-**Built-in trackers.** The plugin ships the commands for two trackers. `type` names one and supplies the defaults of the fields below:
+**Built-in trackers.** The plugin ships the commands for three trackers. `type` names one and supplies the defaults of the fields below:
 
 ```bash
 python3 lib/tracker_config.py set ACME type github-issues
 
 python3 lib/tracker_config.py set PROJ type jira
 python3 lib/tracker_config.py set PROJ url https://example.atlassian.net
+
+python3 lib/tracker_config.py set SHOP type azure-boards
+python3 lib/tracker_config.py set SHOP url https://dev.azure.com/acme/My%20Shop
 ```
 
 - `github-issues` (`lib/trackers/github/`) — needs `gh`, logged in. `ACME-12` is issue 12 of the repo the command runs in. Covers fetch, comments, transitions (In Progress = label and assignee, then closed on merge), creation with sub-issues (skill `simo-dev:github-issues`) and the `Closes #N` line of the PR body.
@@ -39,6 +42,11 @@ python3 lib/tracker_config.py set PROJ url https://example.atlassian.net
   - `url` — the site. Unset → the server in the `jira` CLI's config, and no default `browse_url`.
   - `states` — the workflow's states in forward order, for a project whose names the built-in list does not know (the script's error says so): a JSON array of arrays of synonyms, `In Progress` and `Done` included. The flow asks for `In Progress`, `CodeReview` and the `post_merge_state`: put each of those names in the group of the state it stands for, e.g. `[["To Do"], ["In Progress"], ["Peer check", "CodeReview"], ["Shipped", "Done", "Ready for Testing"]]`. `Done` marks where a sub-task counts as finished: once all of them are there, the parent is left for you to close.
   - `blocked_field`, `blocked_reason_fields` — for a workflow that forbids moving a ticket while a field is set: that field's id, and a JSON array with the ids of the fields that hold the reason.
+- `azure-boards` (`lib/trackers/azure/`) — Azure Boards on Azure DevOps Services, over REST, no CLI. `SHOP-12` is work item 12 of the project in `url`, which is required; an item of another project is refused. Sign in as in "Azure Repos" below; a token needs the scope Work items (read & write), and Code and Build only when the repo is on Azure Repos too. Covers fetch, assign, comments, transitions, creation with child items (skill `simo-dev:azure-boards`) and a `#12` line at the end of the PR body. What to know:
+  - Transitions follow the category of a state, read from the server, so every process works, a customized one included: `In Progress` is Active, Doing or Committed; after the merge the item goes to Resolved when its type has that state (or one of the Resolved category), else to Done or Closed; one already moved by hand to a state listed after that stays there. To always close it, set `post_merge_state` to `Completed`. `CodeReview` moves the item only when its type has a state with that name. A state never goes back.
+  - Code on GitHub and items on Azure Boards: set `pr_body_ticket_line` to `AB#{number}`, since `#12` there is an issue of the repo.
+  - The documentation does not say whether `#12` in a PR created over the API also adds the PR to the item's Development section: if it does not, link it on the PR page.
+  - Not covered: Azure DevOps Server (self-hosted), "blocked by" links, acceptance criteria written to the item, moving a parent with its children.
 
 A field set in the entry wins over the `type`'s default; an empty value switches the default off. Without `type` nothing is supplied: every field is yours to set, for any other tracker.
 
@@ -90,7 +98,7 @@ python3 lib/repo_config.py set git.example.com/team/app release_skill my-plugin:
 
 ## Configuring the forge host
 
-The flow opens and follows an MR/PR with `glab` or `gh`, picked from the host of `origin`. `github.com` and hosts named `gitlab.*` need no setup. Any other host, such as a self-hosted GitLab or a GitHub Enterprise Server, needs one entry in `~/.claude/simo-dev/forge.json` (global per user, not versioned; override for tests only via `SIMO_DEV_FORGE_CONFIG`), read and written by `lib/forge_config.py`:
+The flow opens and follows an MR/PR with `glab`, `gh` or, on Azure Repos, its own REST client, picked from the host of `origin`. `github.com` and hosts named `gitlab.*` need no setup; Azure Repos needs a sign-in ("Azure Repos" below). Any other host, such as a self-hosted GitLab or a GitHub Enterprise Server, needs one entry in `~/.claude/simo-dev/forge.json` (global per user, not versioned; override for tests only via `SIMO_DEV_FORGE_CONFIG`), read and written by `lib/forge_config.py`:
 
 ```bash
 python3 lib/forge_config.py set git.example.com type gitlab
@@ -101,11 +109,28 @@ python3 lib/forge_config.py set code.example.com type github
 - An entry wins over the built-in rules. Types: `gitlab`, `github`.
 - Log the CLI in to that host too: `glab auth login --hostname <host>` or `gh auth login --hostname <host>`.
 - An unknown host stops the flow with the command to run. A broken `forge.json` stops it too, for every repo.
-- Not covered: an HTTPS address on a port other than 443, and a server whose web hostname is neither in the `origin` URL nor what `ssh -G` gives. GitHub Issues as the tracker (`type: github-issues`) on a GitHub Enterprise Server: part of its `gh api` calls still go to `github.com`.
+- Not covered: an HTTPS address on a port other than 443, and a server whose web hostname is neither in the `origin` URL nor what `ssh -G` gives.
+- GitHub Issues as the tracker (`type: github-issues`) needs only the `gh` login: it takes the server from `gh repo view`, not from `forge.json`. With remotes on two servers that may not be `origin`'s: pick the repo with `GH_HOST=<host> gh repo set-default <owner/repo>`.
+
+### Azure Repos
+
+For repos on `dev.azure.com` or `*.visualstudio.com`, over HTTPS or SSH. No entry in `forge.json` and no `az` extension: `lib/azure_devops.py` calls the REST API. Sign in with one of these, first match wins:
+
+- a personal access token in `AZURE_DEVOPS_EXT_PAT`, with the scopes Code (read & write) and Build (read), limited to your organization;
+- the same token in the macOS keychain: `security add-generic-password -s azure-devops-pat -a "$USER" -w` asks for it;
+- `az login`, with an account that can open the organization.
+
+What is different there:
+
+- The PR gets no assignee: Azure Repos has none, the creator is its author.
+- A PR description holds 4000 characters. A longer one loses its diagram, then its end; the command says so.
+- `pipeline` covers the builds of the PR and of its branch in Azure Pipelines. A check that another service posts on the PR shows up only as a `note:` of `merge-info`, when a branch policy requires it. `unverified` means that builds exist and none ran on the approved commit; with some that did, a `note:` names the pipelines that did not.
+- The merge squashes unless the PR asks for another strategy, deletes the source branch and never bypasses a branch policy. It checks the head again right before it asks. Whether the server itself refuses a commit that is no longer the head is not documented, so the command also checks afterwards which commit was merged.
+- Not covered: Azure DevOps Server (self-hosted), PRs from a fork, auto-complete. Azure Boards as the tracker is a separate setting: "Built-in trackers" above.
 
 ### Adding a forge
 
-Each forge is one module in `lib/forges/`. It describes the forge (names, the arguments of each CLI call, how to read the answers) and runs nothing on its own: retries, stops and the check before a push are shared code. The list of what a module must have is the docstring of `lib/forges/__init__.py`; `lib/tests/test_forges.py` fails when something is missing, and when a shared script names a forge. A forge also needs a script that waits for its pipeline and one that prints the open review comments, with the exit codes of the existing ones (`lib/pipeline_poll_gitlab.py`, `lib/fetch_discussions.py`).
+Each forge is one module in `lib/forges/`. It describes the forge (names, the arguments of each CLI call, how to read the answers; without a usable CLI, those of a script in `lib/`, as `lib/azure_devops.py`) and runs nothing on its own: retries, stops and the check before a push are shared code. The list of what a module must have is the docstring of `lib/forges/__init__.py`; `lib/tests/test_forges.py` fails when something is missing, and when a shared script names a forge. A forge also needs a script that waits for its pipeline and one that prints the open review comments, with the exit codes of the existing ones (`lib/pipeline_poll_gitlab.py`, `lib/fetch_discussions.py`).
 
 ## Subagents
 

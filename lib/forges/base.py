@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 import json
+import re
 
 
 class ForgeError(Exception):
     """The forge did not give an answer the caller needs; str() says what and what to do."""
+
+
+def slug_from_url(url: str) -> str:
+    """owner/repo of an `origin` URL, as GitLab and GitHub write it."""
+    slug = re.sub(r"^(ssh://git@[^/]+/|git@[^:]+:|https?://[^/]+/)", "", url)
+    return re.sub(r"\.git$", "", slug)
 
 
 def ask_json(call, *argv: str) -> dict:

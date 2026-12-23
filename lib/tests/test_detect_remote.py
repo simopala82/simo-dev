@@ -205,3 +205,51 @@ def test_a_broken_config_is_reported_not_ignored(monkeypatch, capsys, forge_json
     monkeypatch.setenv("DETECT_REMOTE_URL", "git@github.com:o/r.git")
     assert detect_remote.detect(None) is None
     assert "forge.json" in capsys.readouterr().err
+
+
+AZURE_SPELLINGS = [
+    "https://dev.azure.com/acme/My%20Shop/_git/web",
+    "https://acme@dev.azure.com/acme/My%20Shop/_git/web",
+    "https://acme.visualstudio.com/My%20Shop/_git/web",
+    "https://acme.visualstudio.com/DefaultCollection/My%20Shop/_git/web",
+    "git@ssh.dev.azure.com:v3/acme/My%20Shop/web",
+    "ssh://git@ssh.dev.azure.com/v3/acme/My%20Shop/web",
+    "acme@vs-ssh.visualstudio.com:v3/acme/My%20Shop/web",
+]
+
+
+@pytest.mark.parametrize("url", AZURE_SPELLINGS)
+def test_every_azure_address_is_the_same_repo(monkeypatch, url):
+    monkeypatch.setenv("DETECT_REMOTE_URL", url)
+    assert detect_remote.detect(None) == ("azure-devops", "acme/My Shop/web", "dev.azure.com")
+
+
+def test_azure_short_address_is_a_repo_named_like_its_project(monkeypatch):
+    monkeypatch.setenv("DETECT_REMOTE_URL", "https://dev.azure.com/acme/_git/web")
+    assert detect_remote.detect(None)[1] == "acme/web/web"
+
+
+def test_azure_through_an_ssh_alias(monkeypatch, ssh_alias):
+    ssh_alias("work-azure", "ssh.dev.azure.com")
+    monkeypatch.setenv("DETECT_REMOTE_URL", "git@work-azure:v3/acme/shop/web")
+    assert detect_remote.detect(None) == ("azure-devops", "acme/shop/web", "dev.azure.com")
+
+
+@pytest.mark.parametrize("url", ["https://dev.azure.com/acme/shop", "git@ssh.dev.azure.com:acme/shop/web", "https://dev.azure.com/acme/shop/_git/",
+                                 "https://dev.azure.com/acme/shop/_git/a%2Fb"])
+def test_an_azure_address_that_names_no_repo_stops(monkeypatch, capsys, url):
+    monkeypatch.setenv("DETECT_REMOTE_URL", url)
+    assert detect_remote.detect(None) is None
+    assert "repo" in capsys.readouterr().err
+
+
+def test_an_unreadable_azure_address_never_prints_its_password(monkeypatch, capsys):
+    monkeypatch.setenv("DETECT_REMOTE_URL", "https://me:s3cret@dev.azure.com/acme/shop")
+    assert detect_remote.detect(None) is None
+    assert "s3cret" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("host", ["azure.com", "dev.azure.com.evil.example", "visualstudio.com", "evilvisualstudio.com"])
+def test_lookalike_hosts_are_not_azure(monkeypatch, host):
+    monkeypatch.setenv("DETECT_REMOTE_URL", f"https://{host}/acme/shop/_git/web")
+    assert detect_remote.detect(None) is None

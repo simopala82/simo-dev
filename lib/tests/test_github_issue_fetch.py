@@ -14,6 +14,13 @@ spec = importlib.util.spec_from_file_location("github_issue_fetch", LIB / "track
 gif = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gif)
 
+
+@pytest.fixture(autouse=True)
+def _restore_gh_host(monkeypatch):
+    """The scripts set GH_HOST for their process, which here is pytest's."""
+    monkeypatch.setenv("GH_HOST", "")
+
+
 ISSUE = {
     "number": 5, "title": "Search is slow", "state": "OPEN", "url": "https://github.com/owner/repo/issues/5",
     "labels": [{"name": "bug"}], "body": "It takes 5s.\n",
@@ -28,7 +35,7 @@ def _fake_gh(monkeypatch, issue=ISSUE, repo_rc=0, view_rc=0):
     def fake(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, repo_rc, stdout="owner/repo\n", stderr="no remote")
+            return subprocess.CompletedProcess(args, repo_rc, stdout="https://github.com/owner/repo\n", stderr="no remote")
         out = issue if isinstance(issue, str) else json.dumps(issue)
         return subprocess.CompletedProcess(args, view_rc, stdout=out, stderr="not found")
     monkeypatch.setattr(gif, "run_gh", fake)
@@ -74,11 +81,11 @@ def test_jira_scope_runs_the_adapter_in_the_target_repo(tmp_path):
     bin_dir.mkdir()
     (tmp_path / "issue.json").write_text(json.dumps(ISSUE))
     gh = bin_dir / "gh"
-    gh.write_text(f'#!/bin/sh\nif [ "$1" = repo ]; then basename "$PWD"; else cat "{tmp_path}/issue.json"; echo "$5" > "{tmp_path}/repo-used"; fi\n')
+    gh.write_text(f'#!/bin/sh\nif [ "$1" = repo ]; then echo "https://github.com/owner/$(basename "$PWD")"; else cat "{tmp_path}/issue.json"; echo "$5" > "{tmp_path}/repo-used"; fi\n')
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
     (tmp_path / "tracker.json").write_text('{"UP": {"type": "github-issues"}}')
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "SIMO_DEV_TRACKER_CONFIG": str(tmp_path / "tracker.json")}
     result = subprocess.run([sys.executable, str(LIB / "jira_scope.py"), "--mode", "light", "--key", "UP-5", "--repo-root", str(repo)],
                             capture_output=True, text=True, env=env, cwd=tmp_path)
     assert "UP-5: Search is slow" in result.stdout, result.stderr
-    assert (tmp_path / "repo-used").read_text().strip() == "repo"
+    assert (tmp_path / "repo-used").read_text().strip() == "owner/repo"

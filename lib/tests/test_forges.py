@@ -12,18 +12,20 @@ import pytest
 LIB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LIB))
 from forges import FORGES, ForgeError  # noqa: E402
+import forges.azure as azure  # noqa: E402
 import forges.gitlab as gitlab  # noqa: E402
 import forges.github as github  # noqa: E402
 
 CONSTANTS = {"NAME": str, "CLI": str, "NOUN": str, "MARK": str, "NUMBER_KEY": str, "OPEN_STATE": str,
-             "STATE_FROM_GUARD": bool, "CREATE_HINT": str, "NOT_FOUND_MARKERS": tuple}
-FUNCTIONS = {"api_host": ["name", "loose"], "view_argv": ["ref"], "view_fields": ["data"], "state_argv": ["ref", "slug"],
+             "STATE_FROM_GUARD": bool, "SELF_HOSTED": bool, "CREATE_HINT": str, "NOT_FOUND_MARKERS": tuple}
+FUNCTIONS = {"api_host": ["name", "loose"], "slug_from_url": ["url"], "view_argv": ["ref"], "view_fields": ["data"], "state_argv": ["ref", "slug"],
              "create_argv": ["call", "title", "body_file", "source", "target", "draft"], "draft_argv": ["branch"],
              "open_list_argv": ["branch"], "open_list": ["data"], "url_argv": ["url"], "url_state": ["data"],
              "pipeline_argv": ["repo", "branch", "number"], "comments_argv": ["slug", "number", "host"],
              "merge_info": ["call", "slug", "number", "host"]}
 # Scripts that serve one forge by design, and the keychain helper of one of them.
-ONE_FORGE = {"pipeline_poll_gitlab.py", "pipeline_poll_github.py", "fetch_discussions.py", "fetch_pr_threads.py", "keychain.py"}
+ONE_FORGE = {"pipeline_poll_gitlab.py", "pipeline_poll_github.py", "fetch_discussions.py", "fetch_pr_threads.py", "keychain.py",
+             "azure_devops.py", "pipeline_poll_azure.py", "fetch_azure_threads.py"}
 
 
 @pytest.mark.parametrize("name", FORGES)
@@ -117,7 +119,10 @@ def test_gitlab_fast_forward_merge_is_the_head_itself():
     assert gitlab.merge_info(call, "g/r", "7", "h")["merge_sha"] == "abc"
 
 
-@pytest.mark.parametrize("f, answers", [(gitlab, [GL]), (github, None)], ids=FORGES)
+AZ = {"state": "active", "head": "abc", "source": "b", "url": "u", "pipeline": "none", "strategy": "squash"}
+
+
+@pytest.mark.parametrize("f, answers", [(gitlab, [GL]), (github, None), (azure, [AZ])], ids=FORGES)
 def test_merge_info_names_the_branch_and_the_page(f, answers):
     call, _ = caller(*(answers or [GH, PASS, ALL]))
     info = f.merge_info(call, "o/r", "7", "h")

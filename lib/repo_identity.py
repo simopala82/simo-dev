@@ -19,6 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from forges.azure import canonical_url  # noqa: E402
+
 
 def _git(*args: str, repo_path: str | None = None) -> str | None:
     try:
@@ -30,7 +33,9 @@ def _git(*args: str, repo_path: str | None = None) -> str | None:
 
 
 def normalize_url(url: str) -> str:
-    url = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip(), flags=re.IGNORECASE)
+    url = url.strip()
+    url = canonical_url(url) or url  # Azure Repos: the https and SSH addresses have different paths
+    url = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url, flags=re.IGNORECASE)
     url = re.sub(r"^[^/]*@", "", url)
     head, sep, tail = url.partition("/")
     if ":" in head:

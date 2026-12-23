@@ -56,10 +56,11 @@ Once installed, the skills themselves need:
 - **Python 3** — required, near-universal across skill bodies: almost every skill's `lib/*.py`
   helpers run through it.
 - **`glab` or `gh`** — one of the two, whichever matches the forge (GitLab or GitHub) your own
-  projects are on, not both. A self-hosted GitLab or GitHub Enterprise whose hostname is not
+  projects are on, not both. Azure Repos needs neither, only a token or `az login`:
+  [`docs/canonical-flow.md`](docs/canonical-flow.md), "Azure Repos". A self-hosted GitLab or GitHub Enterprise whose hostname is not
   `gitlab.*` needs one setting: [`docs/canonical-flow.md`](docs/canonical-flow.md), "Configuring the forge host".
-- **A tracker** — optional. Jira and GitHub Issues are built in, one `type` setting per ticket
-  prefix; any other tracker works through commands of your own. Setup:
+- **A tracker** — optional. Jira, GitHub Issues and Azure Boards are built in, one `type` setting per ticket
+  prefix (plus the address of the site or project, for Jira and Azure Boards); any other tracker works through commands of your own. Setup:
   [`docs/canonical-flow.md`](docs/canonical-flow.md), "Configuring the tracker".
 
 ### After installing: rules that belong in your own CLAUDE.md
@@ -152,6 +153,7 @@ journal and the dashboard. Its unattended mode came back as `autorun-task-intake
 - **`spawn-task`** — writes a session brief (task, files/area, done) and starts the session.
 - **`debug`** — root cause first, fix second, for a bug or failing test whose cause is not known yet.
 - **`github-issues`** — creates GitHub issues (and sub-issues) as tickets, for a prefix whose tracker is GitHub Issues.
+- **`azure-boards`** — creates Azure Boards work items (and child items) as tickets, for a prefix whose tracker is Azure Boards.
 
 ## Monitoring
 
@@ -178,6 +180,7 @@ It shows only this machine's tasks. The open page reloads every 5 minutes, so ru
 | `guide` | Short pointer to the flow and its reference docs | On demand |
 | `debug` | Root-cause investigation before any fix | A bug or failing test with no known cause |
 | `github-issues` | Creates GitHub issues as tickets, sub-issues included | The flow, for a prefix of type `github-issues`, or on request |
+| `azure-boards` | Creates Azure Boards work items as tickets, child items included | The flow, for a prefix of type `azure-boards`, or on request |
 
 Bundled agent: `code-reviewer`, used by task-intake phase 7 and, on request, to critique a plan file. It runs on the session's model.
 

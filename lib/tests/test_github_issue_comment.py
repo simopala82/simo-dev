@@ -3,6 +3,8 @@ import importlib.util
 import subprocess
 from pathlib import Path
 
+import pytest
+
 LIB = Path(__file__).resolve().parent.parent / "trackers" / "github" / "github_issue_comment.py"
 
 spec = importlib.util.spec_from_file_location("github_issue_comment", LIB)
@@ -10,11 +12,17 @@ gic = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gic)
 
 
+@pytest.fixture(autouse=True)
+def _restore_gh_host(monkeypatch):
+    """The scripts set GH_HOST for their process, which here is pytest's."""
+    monkeypatch.setenv("GH_HOST", "")
+
+
 def _fake_gh(calls, comment_rc=0, repo_rc=0):
     def fake(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, repo_rc, stdout="owner/repo\n", stderr="no remote" if repo_rc else "")
+            return subprocess.CompletedProcess(args, repo_rc, stdout="https://github.com/owner/repo\n", stderr="no remote" if repo_rc else "")
         return subprocess.CompletedProcess(args, comment_rc, stdout="", stderr="boom" if comment_rc else "")
     return fake
 

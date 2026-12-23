@@ -7,12 +7,13 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from .base import ForgeError, ask_json
+from .base import ForgeError, ask_json, slug_from_url  # noqa: F401
 
 NAME, CLI = "gitlab", "glab"
 NOUN, MARK, NUMBER_KEY = "MR", "!", "iid"
 OPEN_STATE = "opened"
 STATE_FROM_GUARD = True
+SELF_HOSTED = True
 CREATE_HINT = "glab mr create"
 NOT_FOUND_MARKERS = ("no open merge request available for",)
 

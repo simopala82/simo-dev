@@ -39,6 +39,14 @@ def test_type_alone_supplies_the_defaults(tmp_path):
     assert tc.ticket_line("PROJ-7", path) == "\nCloses #7\n"
 
 
+def test_azure_boards_defaults(tmp_path):
+    path = _config(tmp_path, {"type": "azure-boards", "url": "https://dev.azure.com/acme/shop/"})
+    assert tc.get_field("PROJ", "create_skill", path) == "simo-dev:azure-boards"
+    assert tc.get_field("PROJ", "supports_subtasks", path) == "true"
+    assert tc.get_field("PROJ", "browse_url", path) == "https://dev.azure.com/acme/shop/_workitems/edit/{number}"
+    assert tc.ticket_line("PROJ-7", path) == "\n#7\n"
+
+
 def test_explicit_field_wins_over_the_type_default(tmp_path):
     path = _config(tmp_path, {"type": "jira", "transition_cmd": "my-move"})
     assert tc.get_field("PROJ", "transition_cmd", path) == "my-move"

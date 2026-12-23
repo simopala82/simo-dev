@@ -12,6 +12,12 @@ spec = importlib.util.spec_from_file_location("github_issue_transition", LIB)
 git_ = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(git_)
 
+
+@pytest.fixture(autouse=True)
+def _restore_gh_host(monkeypatch):
+    """The scripts set GH_HOST for their process, which here is pytest's."""
+    monkeypatch.setenv("GH_HOST", "")
+
 REAL_FETCH_CLOSE_CONTEXT = git_.fetch_issue_close_context
 
 
@@ -62,7 +68,7 @@ def test_in_progress_with_leaf_only_and_sync_parent_calls_gh(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -81,7 +87,7 @@ def test_closed_with_leaf_only_and_sync_parent_calls_gh_issue_close(monkeypatch)
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -96,7 +102,7 @@ def test_closed_with_clear_blocked_calls_gh_issue_close(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -113,7 +119,7 @@ def test_in_progress_with_sync_parent_alone_calls_gh(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -141,7 +147,7 @@ def test_in_progress_with_leaf_only_calls_gh_label_and_issue_edit(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -166,7 +172,7 @@ def test_gh_issue_edit_failure_returns_3(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["issue", "edit"]:
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="404")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -182,7 +188,7 @@ def test_closed_calls_gh_issue_close(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -199,7 +205,7 @@ def test_closed_calls_gh_issue_close(monkeypatch):
 def test_closed_label_remove_failure_is_non_fatal(monkeypatch):
     def fake_run_gh(args):
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["issue", "edit"]:
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="label not found")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -214,7 +220,7 @@ def test_closed_with_leaf_only_calls_gh_issue_close(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(git_, "run_gh", fake_run_gh)
@@ -228,7 +234,7 @@ def test_gh_issue_close_failure_returns_3(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["issue", "close"]:
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="already closed")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -255,7 +261,7 @@ def test_in_progress_syncs_project_status_to_in_progress(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -292,7 +298,7 @@ def test_closed_syncs_project_status_to_done(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -316,7 +322,7 @@ def test_project_status_sync_noop_when_issue_not_in_any_project(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -340,7 +346,7 @@ def test_project_status_sync_noop_when_no_status_option(monkeypatch, capsys):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -367,7 +373,7 @@ def test_project_status_sync_item_edit_failure_is_non_fatal(monkeypatch, capsys)
 
     def fake_run_gh(args):
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -387,7 +393,7 @@ def test_project_status_sync_noop_when_graphql_fails(monkeypatch, capsys):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="rate limited")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -410,7 +416,7 @@ def test_project_status_sync_noop_when_field_list_fails(monkeypatch, capsys):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -441,7 +447,7 @@ def test_project_status_sync_noop_when_field_or_option_missing_id(monkeypatch, c
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -463,7 +469,7 @@ def test_project_status_sync_noop_when_nodes_is_null(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
@@ -493,7 +499,7 @@ def test_project_status_sync_noop_when_a_node_in_the_list_is_null(monkeypatch):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"]:
             return subprocess.CompletedProcess(args, 0, stdout=graphql_response, stderr="")
         if args[:2] == ["project", "field-list"]:
@@ -560,7 +566,7 @@ def _closed_path_fake(calls, guard_stdout, guard_rc=0):
     def fake_run_gh(args):
         calls.append(args)
         if args[:2] == ["repo", "view"]:
-            return subprocess.CompletedProcess(args, 0, stdout="me/myrepo\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="https://github.com/me/myrepo\n", stderr="")
         if args[:2] == ["api", "graphql"] and any("timelineItems" in a for a in args):
             return subprocess.CompletedProcess(args, guard_rc, stdout=guard_stdout, stderr="boom" if guard_rc else "")
         if args[:2] == ["api", "graphql"]:

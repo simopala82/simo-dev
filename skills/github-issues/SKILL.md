@@ -14,12 +14,12 @@ R="${CLAUDE_PLUGIN_ROOT}"; [ -d "$R" ] || R="$HOME/.claude/local-marketplace/sim
 python3 "$R/lib/tracker_config.py" set <PREFIX> type github-issues
 ```
 
-`<PREFIX>`: 2 or more uppercase letters or digits, starting with a letter. That one line covers fetch, comments, transitions, this skill, sub-issues, closing on merge and the `Closes #N` line of the PR. Needs `gh`, logged in.
+`<PREFIX>`: 2 or more uppercase letters or digits, starting with a letter. That one line covers fetch, comments, transitions, this skill, sub-issues, closing on merge and the `Closes #N` line of the PR. Needs `gh`, logged in to the server of the repo (GitHub Enterprise: `gh auth login --hostname <host>`).
 
 ## Create
 
-1. `gh repo view --json nameWithOwner -q .nameWithOwner`, tell the user the repo, and wait for their explicit yes: from a wrong directory the next command writes an issue in someone else's repo, with no dry run.
-2. Write the caller's description, unchanged, to a temp file, then `gh issue create --repo "<owner/repo>" --title "<title>" --body-file "<file>"`.
+1. `gh repo view --json url -q .url` prints `https://<host>/<owner/repo>`. Tell the user that repo, and wait for their explicit yes: from a wrong directory the next command writes an issue in someone else's repo, with no dry run.
+2. Write the caller's description, unchanged, to a temp file, then `gh issue create --repo "<host>/<owner/repo>" --title "<title>" --body-file "<file>"`.
 3. The number at the end of the printed URL gives the key: `<PREFIX>-<N>`.
 
 No `--assignee`: the move to In Progress assigns the issue.
@@ -29,9 +29,9 @@ No `--assignee`: the move to In Progress assigns the issue.
 With a parent key `<PREFIX>-<P>`, create each child as above (one yes covers the batch), with `Part of #<P>` as the first line of its body, then link it:
 
 ```bash
-SID=$(gh api "repos/<owner/repo>/issues/<N>" --jq .id)
-gh api -X POST "repos/<owner/repo>/issues/<P>/sub_issues" -F sub_issue_id="$SID"
-gh api "repos/<owner/repo>/issues/<P>/sub_issues" --jq '.[].number'
+SID=$(gh api --hostname "<host>" "repos/<owner/repo>/issues/<N>" --jq .id)
+gh api --hostname "<host>" -X POST "repos/<owner/repo>/issues/<P>/sub_issues" -F sub_issue_id="$SID"
+gh api --hostname "<host>" "repos/<owner/repo>/issues/<P>/sub_issues" --jq '.[].number'
 ```
 
 - `sub_issue_id` is the issue's `id`, not its number, and must go as an integer: `-F`, not `-f`.

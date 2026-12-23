@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from forges import FORGES  # noqa: E402
 
 FIELDS = ("type",)
-FORGE_TYPES = tuple(sorted(FORGES))
+FORGE_TYPES = tuple(sorted(name for name, f in FORGES.items() if f.SELF_HOSTED))
 _HOSTNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
 
 

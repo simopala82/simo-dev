@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gh_common import TICKET_KEY_RE, run_gh  # noqa: E402
+from gh_common import REPO_URL_ARGS, TICKET_KEY_RE, run_gh, target_repo  # noqa: E402
 
 FIELDS = "number,title,state,url,labels,body,comments"
 
@@ -57,12 +57,12 @@ def main(argv: list[str]) -> int:
         print(f"github_issue_fetch: {ticket_key!r} is not a <PREFIX>-<N> ticket key", file=sys.stderr)
         return 1
 
-    repo_view = run_gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+    repo_view = run_gh(REPO_URL_ARGS)
     if repo_view.returncode != 0:
         print(f"github_issue_fetch: could not resolve a repo from the current directory: {repo_view.stderr.strip()}", file=sys.stderr)
         return 3
-    repo = repo_view.stdout.strip()
-    print(f"github_issue_fetch: reading {repo}#{match.group(1)} (gh's default repo for the cwd)", file=sys.stderr)
+    repo, shown = target_repo(repo_view.stdout)
+    print(f"github_issue_fetch: reading {shown}#{match.group(1)} (gh's default repo for the cwd)", file=sys.stderr)
 
     view = run_gh(["issue", "view", match.group(1), "--repo", repo, "--json", FIELDS])
     if view.returncode != 0:

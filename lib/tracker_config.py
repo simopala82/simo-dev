@@ -24,18 +24,21 @@ link_cmd, assign_cmd, requirements_review_cmd, pr_body_ticket_line, browse_url,
 url, states, blocked_field, blocked_reason_fields.
 
 type names a tracker this plugin has scripts for (TRACKER_TYPES: jira,
-github-issues) and supplies the other fields' defaults, so one line is enough:
+github-issues, azure-boards) and supplies the other fields' defaults, so one line is enough:
 
     tracker_config.py set <PREFIX> type github-issues
 
 A field present in the entry wins over the type's default, an empty string or
 `false` included (that switches the default off). No type -> no defaults.
 
-url, states, blocked_field and blocked_reason_fields are settings the jira
-scripts read, not commands (lib/trackers/jira/jira_auth.py settings()):
+url, states, blocked_field and blocked_reason_fields are settings, not
+commands. The jira scripts read all four (lib/trackers/jira/jira_auth.py
+settings()), the azure-boards ones only url:
   url                    the Jira site, e.g. https://example.atlassian.net.
                          Unset -> the scripts use the `jira` CLI's own server,
                          but the default browse_url then stays empty.
+                         azure-boards: the project, required, e.g.
+                         https://dev.azure.com/<organization>/<project>.
   states                 JSON array of the workflow's states in forward order,
                          each an array of synonyms, "In Progress" and "Done"
                          included; replaces the built-in order. When every sub-task
@@ -58,7 +61,8 @@ substitutes `{key}` (the full ticket key) and `{number}` (the digits after
 its last dash) and prints the result wrapped in a blank line, ready to append
 to an MR/PR body. Typical value for a tracker backed by the same repo's
 GitHub/GitLab issues: "Closes #{number}", so the forge closes the issue on
-merge. Unconfigured, an empty KEY, or a KEY not ending in -<digits> -> prints
+merge. The azure-boards default, "#{number}", is for a repo on Azure Repos: on
+GitHub it would name an issue, set "AB#{number}" there. Unconfigured, an empty KEY, or a KEY not ending in -<digits> -> prints
 nothing. lib/mr_create.py body (task-intake phase 8) is the only caller of ticket-line.
 
 scope_fetch_cmd is invoked as `<CMD> <key> <comments>` and must print plain
@@ -189,6 +193,7 @@ FIELDS = (
 
 _JIRA = "python3 {plugin_root}/lib/trackers/jira/"
 _GITHUB = "python3 {plugin_root}/lib/trackers/github/"
+_AZURE = "python3 {plugin_root}/lib/trackers/azure/"
 TRACKER_TYPES: dict[str, dict] = {
     "jira": {
         "scope_fetch_cmd": _JIRA + "jira_scope_fetch.py",
@@ -208,6 +213,17 @@ TRACKER_TYPES: dict[str, dict] = {
         "post_merge_state": "Closed",
         "pr_body_ticket_line": "Closes #{number}",
         "browse_url": "{repo_url}/issues/{number}",
+    },
+    "azure-boards": {
+        "scope_fetch_cmd": _AZURE + "azure_boards_fetch.py",
+        "assign_cmd": _AZURE + "azure_boards_assign.py",
+        "transition_cmd": _AZURE + "azure_boards_transition.py",
+        "comment_cmd": _AZURE + "azure_boards_comment.py",
+        "create_skill": "simo-dev:azure-boards",
+        "supports_subtasks": True,
+        "post_merge_state": "Resolved",
+        "pr_body_ticket_line": "#{number}",
+        "browse_url": "{url}/_workitems/edit/{number}",
     },
 }
 

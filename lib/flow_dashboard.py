@@ -964,11 +964,11 @@ def _badge(m: dict) -> str:
 
 
 def _mr_text(url: str) -> str:
-    """`MR !12` for a GitLab merge request URL, `PR #12` for a GitHub pull request, else `MR`."""
-    hit = re.search(r"/(merge_requests|pull)/(\d+)", url)
+    """`MR !12` for a GitLab merge request URL, `PR #12` for a GitHub pull request, `PR !12` for an Azure one, else `MR`."""
+    hit = re.search(r"/(merge_requests|pull|pullrequest)/(\d+)", url)
     if not hit:
         return "MR"
-    return f"MR !{hit[2]}" if hit[1] == "merge_requests" else f"PR #{hit[2]}"
+    return {"merge_requests": "MR !", "pull": "PR #", "pullrequest": "PR !"}[hit[1]] + hit[2]
 
 
 def _cost_label(m: dict) -> str:

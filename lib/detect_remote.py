@@ -8,10 +8,11 @@ ssh://git@host/path, https://host/path[.git]), same SSH host-alias resolution vi
 `ssh -G`, same DETECT_REMOTE_URL test-isolation override.
 
 The forge of a host: its entry in ~/.claude/simo-dev/forge.json (lib/forge_config.py), else the
-built-in rules of each forge (`api_host` in lib/forges/): gitlab.* is GitLab, github.com is GitHub.
+built-in rules of each forge (`api_host` in lib/forges/): gitlab.* is GitLab, github.com is GitHub, dev.azure.com and
+*.visualstudio.com are Azure DevOps.
 
 Usage: detect_remote.py <worktree-abs>
-Prints `FORGE=<gitlab|github>  SLUG=<owner/repo>  API_HOST=<hostname>` to stdout and
+Prints `FORGE=<name>  SLUG=<owner/repo>  API_HOST=<hostname>` to stdout (Azure DevOps: SLUG is organization/project/repo) and
 exits 0 on success. On failure (missing argument, unresolvable forge) prints a
 message to stderr and exits 1 -- this is a deliberate contract CHANGE from the bash
 predecessor (approved design, Decision 1): the bash version was `source`d and
@@ -32,6 +33,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 import forge_config  # noqa: E402
 from forges import FORGES  # noqa: E402
+from forges.azure import canonical_url  # noqa: E402
 
 _SUPPORTED_URLS = ("https://", "http://", "git@", "ssh://git@")
 
@@ -52,12 +54,6 @@ def _host_from_url(url: str) -> str:
     host = re.sub(r"^https?://([^/]*@)?", "", host)
     host = re.sub(r"[:/].*$", "", host)
     return host
-
-
-def _slug_from_url(url: str) -> str:
-    slug = re.sub(r"^(ssh://git@[^/]+/|git@[^:]+:|https?://[^/]+/)", "", url)
-    slug = re.sub(r"\.git$", "", slug)
-    return slug
 
 
 def _resolve_ssh_alias(host: str) -> str:
@@ -89,6 +85,7 @@ def detect(repo: str | None) -> tuple[str, str, str] | None:
                                 capture_output=True, text=True, check=False)
         url = result.stdout.strip()
 
+    url = canonical_url(url) or url  # one form for the many Azure Repos addresses
     host = _host_from_url(url)
     names = [host]
     if url.startswith(("git@", "ssh://git@")):
@@ -112,7 +109,11 @@ def detect(repo: str | None) -> tuple[str, str, str] | None:
               file=sys.stderr)
         return None
     forge, api_host = found
-    return forge, _slug_from_url(url), api_host
+    slug = FORGES[forge].slug_from_url(url)
+    if slug is None:
+        print(f"detect_remote: the path of origin on {names[-1]!r} names no {forge} repo", file=sys.stderr)
+        return None
+    return forge, slug, api_host
 
 
 def main(argv: list[str]) -> int:

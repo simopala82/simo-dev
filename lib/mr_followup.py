@@ -5,7 +5,7 @@
 r"""MR follow-up and merge helpers of simo-dev:task-intake phases 9-10.
 
   mr_followup.py detect --repo W [--number N]
-  mr_followup.py push   --repo W --forge gitlab|github --iteration N
+  mr_followup.py push   --repo W --forge <forge> --iteration N
   mr_followup.py pipeline|comments|merge-info --repo W --number N
 
 What differs between forges (CLI calls, field names, messages) is in lib/forges/.
@@ -33,7 +33,7 @@ detect  rc 0 done; 1 STOP; 2 bad args (also python's rc when the plugin root was
      apart here) and a number that does not exist STOPs. Later steps still look the MR/PR up by
      <branch> (the push guard, the head-SHA read): with several open PRs on one head they may answer
      about another of them, which only matters for the state check - all share the head branch.
-     A branch named with digits only STOPs in detect and push: glab/gh read it as an MR/PR number,
+     A branch named with digits only STOPs in detect and push: the forge CLIs read it as an MR/PR number,
      so every branch-keyed lookup would answer about an unrelated MR/PR.
   3. `base:`, `iid:` (GitLab) or `pr:` (GitHub), `url:`, `draft: yes|no`, `state:`, `open:
      yes|no|unknown`. GitLab: check_mr_state.py is the authority (the view's state is
@@ -99,7 +99,7 @@ def guard_state(repo: str, branch: str, tool: str) -> tuple[str, int, str]:
 
 def numeric_branch(branch: str) -> None:
     if branch.isdigit():
-        raise Stop(f"branch '{branch}' is digits only: glab/gh read it as an MR/PR number, so every lookup by branch "
+        raise Stop(f"branch '{branch}' is digits only: the forge CLIs read it as an MR/PR number, so every lookup by branch "
                    "would answer about an unrelated MR/PR — rename the branch")
 
 
@@ -257,7 +257,7 @@ def push(repo: str, branch: str, forge: str, iteration: int) -> int:
         raise Stop(f"MR/PR for '{branch}' is now '{state}' (not open) — likely merged/closed mid-session; pushing would recreate "
                    f"'{branch}' as an orphan. The fix commit is local, ready to cherry-pick onto a fresh branch.", 1)
     if rc not in (0, 3):
-        raise Stop(f"could not verify MR state for '{branch}' (rc {rc}, '{state}': glab/gh missing, bad token, network "
+        raise Stop(f"could not verify MR state for '{branch}' (rc {rc}, '{state}': forge CLI missing, bad token, network "
                    f"down or a transient forge error). {lost} Re-run once the guard can verify again.", 3)
     if rc == 3:
         put("warning", f"no MR found for '{branch}' mid-loop — an MR should exist by now.")

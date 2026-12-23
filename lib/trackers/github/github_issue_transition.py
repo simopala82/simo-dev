@@ -55,8 +55,9 @@ so there is nothing for any of them to gate.
 
 <TICKET_KEY> is "<PREFIX>-<N>" (e.g. "UP-5"); N is the bare GitHub issue
 number. The repo is never read from a prefix->repo table -- it is always
-whatever repo `gh` resolves from the current working directory's `origin`
-remote (see the explicit "gh repo view" call below), so this script works
+whatever repo `gh` resolves for the current working directory (a
+`gh repo set-default` choice, else its remote priority, where `upstream` and
+`github` come before `origin`; see the "gh repo view" call below), so this script works
 unmodified in every repo that registers a prefix for it in
 ~/.claude/simo-dev/tracker.json.
 
@@ -89,7 +90,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gh_common import TICKET_KEY_RE, run_gh  # noqa: E402
+from gh_common import REPO_URL_ARGS, TICKET_KEY_RE, run_gh, target_repo  # noqa: E402
 
 IN_PROGRESS_LABEL = "in-progress"
 PROJECT_STATUS_FIELD = "Status"
@@ -385,12 +386,12 @@ def main(argv: list[str]) -> int:
         )
         return 0
 
-    repo_view = run_gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+    repo_view = run_gh(REPO_URL_ARGS)
     if repo_view.returncode != 0:
         print(f"github_issue_transition: could not resolve a repo from the current directory: {repo_view.stderr.strip()}", file=sys.stderr)
         return 3
-    resolved_repo = repo_view.stdout.strip()
-    print(f"github_issue_transition: acting on {resolved_repo}#{issue_number} (from cwd's origin remote)", file=sys.stderr)
+    resolved_repo, shown = target_repo(repo_view.stdout)
+    print(f"github_issue_transition: acting on {shown}#{issue_number} (gh's default repo for the cwd)", file=sys.stderr)
 
     if target_state == "Closed":
         context = fetch_issue_close_context(resolved_repo, issue_number, ticket_key)

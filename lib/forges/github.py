@@ -5,12 +5,13 @@ import json
 import re
 from pathlib import Path
 
-from .base import ForgeError, ask_json
+from .base import ForgeError, ask_json, slug_from_url  # noqa: F401
 
 NAME, CLI = "github", "gh"
 NOUN, MARK, NUMBER_KEY = "PR", "#", "pr"
 OPEN_STATE = "OPEN"
 STATE_FROM_GUARD = False
+SELF_HOSTED = True
 CREATE_HINT = "gh pr create"
 NOT_FOUND_MARKERS = ("no pull requests found",)
 

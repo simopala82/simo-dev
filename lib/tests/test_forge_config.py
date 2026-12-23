@@ -67,3 +67,10 @@ def test_a_hand_written_host_matches_in_any_case(cfg):
     cfg.parent.mkdir()
     cfg.write_text('{"Git.Example.com": {"type": "gitlab"}}')
     assert fc.forge_type("git.example.com") == "gitlab"
+
+
+def test_a_forge_that_is_never_self_hosted_is_not_a_type(tmp_path, monkeypatch, capsys):
+    """Its token would go to whatever host the entry names."""
+    monkeypatch.setenv("SIMO_DEV_FORGE_CONFIG", str(tmp_path / "forge.json"))
+    assert "azure-devops" not in fc.FORGE_TYPES
+    assert fc.main(["set", "git.example.com", "type", "azure-devops"]) == 2

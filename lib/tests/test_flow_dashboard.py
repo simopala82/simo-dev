@@ -988,6 +988,7 @@ def test_a_closed_task_that_is_not_merged_shows_its_result_and_mr(env):
 @pytest.mark.parametrize("url, text", [
     ("https://forge.example.invalid/group/repo/-/merge_requests/7", "MR !7"),
     ("https://forge.example.invalid/owner/repo/pull/12", "PR #12"),
+    ("https://dev.azure.com/acme/shop/_git/web/pullrequest/12", "PR !12"),
     ("https://example.invalid/mr/1", "MR"),
 ])
 def test_mr_text(url, text):
