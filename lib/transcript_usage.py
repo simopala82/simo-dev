@@ -30,20 +30,22 @@ from typing import Iterable
 KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 FALLBACK_MODEL = "claude-opus-5-5"
 # USD per million tokens: input, cache write 5m, cache write 1h, cache read, output.
-# https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-11-11.
+# https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-22.
 _FABLE_5_2 = (8.0, 10.0, 16.0, 0.20, 40.0)
 _FABLE_5_1 = (10.0, 12.5, 20.0, 0.25, 50.0)
 _FABLE_5 = (10.0, 12.5, 20.0, 1.0, 50.0)
 _OPUS_5 = (5.0, 6.25, 10.0, 0.50, 25.0)
+_OPUS_5_5 = (4.0, 5.0, 8.0, 0.20, 20.0)
+_SONNET_5_5 = (2.0, 2.5, 4.0, 0.10, 10.0)
 _SONNET_4 = (3.0, 3.75, 6.0, 0.30, 15.0)
 PRICES = {
     "claude-fable-5-2": _FABLE_5_2, "claude-mythos-5-2": _FABLE_5_2,
     "claude-fable-5-1": _FABLE_5_1, "claude-mythos-5-1": _FABLE_5_1,
     "claude-fable-5": _FABLE_5, "claude-mythos-5": _FABLE_5,
-    "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
+    "claude-opus-5-6": _OPUS_5_5, "claude-opus-5-5": _OPUS_5_5,
     "claude-opus-5": _OPUS_5, "claude-opus-4-8": _OPUS_5, "claude-opus-4-7": _OPUS_5,
     "claude-opus-4-6": _OPUS_5, "claude-opus-4-5": _OPUS_5,
-    "claude-sonnet-5-5": (2.0, 2.5, 4.0, 0.10, 10.0),
+    "claude-sonnet-5-6": _SONNET_5_5, "claude-sonnet-5-5": _SONNET_5_5,
     "claude-sonnet-5": (2.0, 2.5, 4.0, 0.20, 10.0),
     "claude-sonnet-4-6": _SONNET_4, "claude-sonnet-4-5": _SONNET_4,
     "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
@@ -95,6 +97,16 @@ def dollars(costs: dict) -> float:
     return sum(costs.get(key, 0.0) for key in KEYS)
 
 
+def models(records: Iterable[dict]) -> list[str]:
+    """The model ids of the records that spent tokens, costliest first; a record with no model names none."""
+    spent: dict[str, float] = {}
+    for r in records:
+        mid = model_id(r.get("model"))
+        if mid and any(r["usage"].values()):
+            spent[mid] = spent.get(mid, 0.0) + dollars(cost(r))
+    return sorted(spent, key=lambda mid: (-spent[mid], mid))
+
+
 def unpriced(records: Iterable[dict]) -> list[str]:
     """Records that spent tokens but are not priced exactly: a model with no PRICES entry (priced as
     FALLBACK_MODEL), or a `speed` other than standard such as fast mode (`<model> (fast)`, priced at
@@ -132,8 +144,11 @@ def _counts(usage: dict) -> dict | None:
     return counts
 
 
-def read_usage(path) -> tuple[dict[str, dict], int] | None:
+def read_usage(path, visit=None) -> tuple[dict[str, dict], int] | None:
     """Return ({message key: record}, skipped lines), or None if unreadable.
+
+    `visit`, when given, is called with every JSON object line in file order (a caller that needs
+    more than usage reads the file once).
 
     Skipped: a line that is not JSON, JSON that is not an object, a usage block
     with a non-integer count (a bool included), or a usage record with no key.
@@ -155,6 +170,8 @@ def read_usage(path) -> tuple[dict[str, dict], int] | None:
                 if not isinstance(obj, dict):
                     skipped += 1
                     continue
+                if visit:
+                    visit(obj)
                 message = obj.get("message")
                 usage = message.get("usage") if isinstance(message, dict) else None
                 if not isinstance(usage, dict):

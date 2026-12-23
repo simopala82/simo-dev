@@ -10,6 +10,7 @@ A step is dropped when it contains ` — dropped:` (`$R/skills/task-intake/lib/p
 - A dispatch note with no later result note and no completion notification = still running → dispatch nothing, end the turn. The first time, note `[gate] Task N: still running`; that note already there after the last dispatch note → park with `[blocker] step agent for Task N may still be writing in <WT>`. While it runs, change no file and commit nothing.
 - Dispatch for the first task with a step neither ticked nor dropped: the Agent tool, `subagent_type: general-purpose`, no `model` (the session's, unless a default subagent model is configured). Prompt: "Read `<this file's absolute path>` and follow its Agent section", then the plan's absolute path, `N`, `<WT>`, the approved mockup's absolute path when there is one (`$R/skills/task-intake/lib/mockup.md`, "Gate and after": task-intake's or grill-me's), and on a retry the tail of the failed check (after a compaction, re-run the check for it).
 - When it returns:
+  - Note each `Red:` line first, for task-intake's phase 8 report: `[gate] Task N: red <its text>`; no such line → `red none: not reported`. Across retries, a failure wins over a `none`.
   - `Task N: blocked` or a `[blocker]` → note each `[fork]` / `[deferred]` / `[blocker]` it reported, then `result blocked`, and park, before the checks below.
   - `git -C "<WT>" status --porcelain --untracked-files=all`: every path must be the plan file, a file grill-me wrote before Task 1 (spec, mockup, `CONTEXT.md`, ADRs: carried per `$R/skills/task-intake/lib/carry.md`, or written in place when `<WT>` is that checkout), a `**Files:**` path of tasks 1..N, or one an agent of tasks 1..N reported under `Files:` (note `[fork] extra file <path>`). Any other → park.
   - Every step of Task N ticked or dropped; not → a failure.
@@ -38,6 +39,7 @@ Only this, as plain text:
 ```
 Task N: done | blocked
 Files: <each path you changed or created>
+Red: <command> → <failure>   (the test seen failing before the code, one line each, or `none: <why>`; test and code already there → `none: written by an earlier run`)
 Checks: <command> → rc <n>   (one line each, last run only)
 [fork] <choice> → <what you picked>
 [deferred] <what> — <why>

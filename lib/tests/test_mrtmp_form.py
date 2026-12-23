@@ -4,8 +4,7 @@ Shell state does not survive between Bash calls, so a fenced block executed on i
 sees MRTMP unset and every `"$MRTMP/<file>"` resolves from `/`. The consequence is silent
 rather than loud: `mr_presentation.py --normalize-presentation "/mr_pres.json"` exits
 non-zero and `lib/mr_create.py body` routes that non-zero into its minimal
-fallback body, so the MR is created with a degraded description; `json_field.py
-"$MRTMP/mr_pres.json" title` on the same missing file yields an empty MR title.
+fallback body, so the MR is created with a degraded description.
 
 Four mechanical assertions, no classification, in the order the functions appear below:
   1. inside a shell block, any dereference of MRTMP is preceded by a `MRTMP=` binding in the
@@ -66,7 +65,7 @@ files. Counting the two untagged agent-prompt fences named above brings it to 18
 those lines are commands a Bash call actually runs and that bind nothing at the site:
 `skills/mr-review/SKILL.md`'s
 three `> "$MRTMP/review_meta.json"` producer bullets, its `[ -s "$MRTMP/review_jira_full.txt" ]`
-test, and the two `MERMAID=$(python3 .../json_field.py "$MRTMP/..." mermaid)` preview lines in
+test, and the two `MERMAID=$(...)` preview lines in
 that file and in the retired commit skill (census dated 2026-08-22). Those sites rely on their file's convention sentence instead, and this
 guard cannot see them. Assertion 3 inherits that blind spot across flows, not only within a
 file: it compares per file, so a file holding exactly ONE binding is compared to nothing and a

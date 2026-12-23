@@ -156,7 +156,8 @@ def test_a_run_finding_the_lock_held_skips(env):
 
 @pytest.mark.parametrize("url,ok", [(GL + "/diffs", True), (GL + "#note_1", True), (GH + "/files", True),
                                     ("https://gitlab.example.com/a/-/issues/3", False),
-                                    ("https://ghe.example.com/o/r/pull/7", False)])
+                                    ("https://ghe.example.com/o/r/pull/7", True),
+                                    ("https://ghe.example.com/o/r/issues/7", False)])
 def test_url_shapes(url, ok):
     forge = Forge({"glab": '{"state": "opened"}', "gh": '{"state": "OPEN"}'})
     assert (ft.forge_state(url, forge) is not None) is ok

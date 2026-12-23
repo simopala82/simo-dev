@@ -40,7 +40,7 @@ Gate events below use `python3 "$R/lib/flow_telemetry.py" event --type gate --ta
 
 ## 2. Context
 
-- Ticket: `python3 "$R/lib/tracker_config.py" run <PREFIX> scope_fetch_cmd <KEY> 10` prints it with its last 10 comments. No output → `python3 "$R/lib/tracker_config.py" get <PREFIX> fetch_skill` and invoke that skill; neither configured → ask how to fetch it.
+- Ticket: `python3 "$R/lib/tracker_config.py" run --cwd "<TOP>" <PREFIX> scope_fetch_cmd <KEY> 10` prints it with its last 10 comments. No output → `python3 "$R/lib/tracker_config.py" get <PREFIX> fetch_skill` and invoke that skill; neither set → ask how.
 - Free text: the prompt is the task.
 - Read the repo's `CONTEXT.md` when present and the code the change touches.
 
@@ -62,7 +62,7 @@ On go, take the ticket in charge: `python3 "$R/lib/tracker_config.py" run --cwd 
 
 Then, same skip, with a ticket key: a pre-existing ticket gets the acceptance criteria in a temp file, `python3 "$R/lib/post_requirements_review.py" "<KEY>" "<file>"`, announce `Requirements: <its last stdout line>`; `skipped: prior requirements block present` → ask whether to replace (yes → re-run with `--replace`). Its result not a final `posted:` → bullets into the next comment. Then ticket comment `Direction`: chosen approach, alternatives dropped and why, decisions.
 
-Then `mcp__ccd_session_mgmt__set_session_title` (`session_id: "self"`), title `<KEY> <ticket title>` (title unknown → `<KEY>`) or, with no ticket, a short task title; under 60 chars, cut at a word. Not loaded → `ToolSearch` it once; no schema → skip silently. Error or decline → one line, no retry.
+Then `mcp__ccd_session_mgmt__set_session_title` (`session_id: "self"`), title `<KEY> <ticket title>` (unknown → `<KEY>`), no ticket → a task title; under 60 chars, cut at a word. Not loaded → `ToolSearch` once; no schema → skip silently. Error, decline → one line, no retry.
 
 ## 4. Plan (GATE unless small)
 
@@ -83,7 +83,7 @@ Then: `git -C "<WT>" rev-parse --show-toplevel` must print `<WT>`; part 1 carrie
 
 ## 6. Implement and test
 
-Follow the approved direction, plan and mockup (`lib/mockup.md`); anything outside them → ask first. Testable behavior: failing test first, then the code. Not small: then `simplify` only on files changed from `origin/<base>` or untracked; no such skill → `simplify: skipped`. Run tests with absolute paths into `<WT>`; claim green only from a run after the last edit.
+Follow the approved direction, plan and mockup (`lib/mockup.md`); anything else → ask first. Testable behavior: failing test first, then the code. Not small: then `simplify` only on files changed from `origin/<base>` or untracked; no skill → `simplify: skipped`. Test by absolute paths into `<WT>`; claim green only from a run after the last edit.
 
 ## 7. Review (at most 3 rounds)
 
@@ -97,25 +97,24 @@ Verify each finding first (the plugin root's `agents/code-reviewer.md`, "For the
 
 `ASK: scope_fetch_cmd` (rc 3) → ask which command prints a ticket as text for that prefix ("skip" → `-`), `python3 "$R/lib/tracker_config.py" set <P> scope_fetch_cmd "<answer>"`, re-run. A `request:` line → dispatch the Agent tool with `subagent_type` = `agent_type:`, `model` = `model:`, prompt: "Read `<request path>` with the Read tool, the whole file. Its `prompt` field is your task: follow it exactly. Its `schema` field is the JSON schema of your answer: reply with that JSON object only." Never Read that file yourself. Write the returned object to `<mrtmp>/mr_pres.json`; no `request:`, or no JSON back → write nothing. Then `python3 "$R/lib/mr_create.py" body --repo "<WT>"` and `python3 "$R/lib/mr_create.py" create --repo "<WT>"`: it assigns the user, records `mr_created` and moves the ticket to code review. rc 4 → the MR may exist anyway: never retry the create, check with phase 9's `detect`.
 
-Report: MR link, tests, review rounds, open findings.
+Report: MR link, red tests (command → failure, or `none: <why>`), tests, review rounds, open findings.
 
 ## 9. Follow-up
 
-`python3 "$R/lib/mr_followup.py" detect --repo "<WT>"` gives `forge:`, `slug:`, `api_host:`, `iid:` or `pr:`, `url:`. Then, in the background:
+`python3 "$R/lib/mr_followup.py" detect --repo "<WT>"` gives `forge:`, `url:` and the MR number, `iid:` or `pr:` (`<N>` below). Then, in the background:
 
-- Pipeline: `python3 "$R/lib/pipeline_poll_gitlab.py" "<WT>" "<branch>"` or `python3 "$R/lib/pipeline_poll_github.py" "<pr>" "<WT>"`. rc 0 = final status (read it); 3 = no pipeline; 4/5 = never green.
-- Comments: `python3 "$R/lib/fetch_discussions.py" "<slug>" "<iid>" "<api_host>"` or `python3 "$R/lib/fetch_pr_threads.py" "<slug>" "<pr>"`. `UNAVAILABLE` or any non-zero rc = not fetched, never "no comments".
+- Pipeline: `python3 "$R/lib/mr_followup.py" pipeline --repo "<WT>" --number <N>`. rc 0 = final status (read it); 3 = no pipeline; 4/5 = never green.
+- Comments: `python3 "$R/lib/mr_followup.py" comments --repo "<WT>" --number <N>`. `UNAVAILABLE` or any non-zero rc = not fetched, never "no comments".
 
-A failure the change caused, or a comment that asks for a fix in scope → fix, test, commit, push with `python3 "$R/lib/mr_followup.py" push --repo "<WT>" --forge <forge> --iteration <fix round>`, then poll again. A failure not ours, a comment needing a decision, or a third round → ask. Done when the pipeline is green (or absent) and no comment is open.
+A failure the change caused, or a comment asking for an in-scope fix → fix, test, commit, push with `python3 "$R/lib/mr_followup.py" push --repo "<WT>" --forge <forge> --iteration <fix round>`, poll again. A failure not ours, a comment needing a decision, or a third round → ask. Done when the pipeline is green (or absent) and no comment is open.
 
 ## 10. Merge (GATE)
 
-Read the head SHA and pipeline status, then ask "Merge <MR link>?" with both (pipeline running: merging skips its result). Anything but an explicit yes → stop, the task stays open. Record `gate=merge answer=<yes|no>`. Never an auto-merge.
+`python3 "$R/lib/mr_followup.py" merge-info --repo "<WT>" --number <N>` merges nothing; it prints `url:`, `state:`, `sha:`, `pipeline:` and `run:`, the merge command pinned to that SHA. Ask "Merge <url>?" with SHA and pipeline (still running: merging skips its result). No explicit yes → stop, the task stays open. Record `gate=merge answer=<yes|no>`. Never an auto-merge.
 
-- GitLab, never `glab mr merge`: `glab api --hostname <api_host> "projects/<slug, URL-encoded>/merge_requests/<iid>"` gives `sha`, `head_pipeline`, `squash`, `force_remove_source_branch`. Merge: `-X PUT` on that path + `/merge` with `-f sha=<sha>`, plus `-F squash=true` / `-F should_remove_source_branch=true` when those fields are true.
-- GitHub: `gh pr view "<url>" --json headRefOid,statusCheckRollup` for `<sha>`; `gh pr merge "<url>" --match-head-commit <sha>` plus a method the repo allows (`--squash` when allowed).
+On yes, run the `run:` line as printed, no other merge command (a `note:` line says when to change it). Refused because the head moved → `merge-info` again and ask again.
 
-Merged only when a fresh read of the MR shows it (`state` `merged` / `MERGED`). Still open → re-read once after a few seconds; still open → phase 11 waits for the user's go once merged. Else → report it verbatim, stop. Note the merge commit SHA.
+Merged only when a new `merge-info` prints `state: merged`; note its `merge_sha:`. Still `open` → re-read once after a few seconds; still open → phase 11 waits for the user's go once merged. Else → report it verbatim, stop.
 
 ## 11. Tracking and close
 

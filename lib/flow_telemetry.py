@@ -37,7 +37,7 @@ the forge UI, by a batch session, after the session was archived). For each task
 `mr_created` gate and no `outcome`, the MR/PR is the `pr-link` record nearest in time to the last
 such gate in the gate's session transcript, within LINK_GAP_S (task_mr_url; `task_bound` has no
 forge host, so a task without such a record stays open). Its state comes from `glab api` (JSON
-parsed with strict=False: glab can emit raw control characters) or `gh pr view` (github.com only).
+parsed with strict=False: glab can emit raw control characters) or `gh pr view`.
 A merged one, merged at least RECONCILE_GRACE_S ago from the task_bound branch, gets an `outcome`
 with result `merged`, no session, dated at merged_at, never at now. The grace period lets a live
 phase 11 record it first; it is no guarantee: a phase 11 run later still appends its own
@@ -98,7 +98,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import quote
 
 try:
     import fcntl
@@ -108,6 +107,7 @@ except ImportError:  # Windows: reconcile runs unlocked
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flow_state  # noqa: E402
 import transcript_usage as tu  # noqa: E402
+from forges import FORGES  # noqa: E402
 
 PRUNE_AFTER_S = 90 * 24 * 3600
 SHORT_MAX = 120
@@ -449,10 +449,12 @@ def split_by_step(marks: dict[str, list[tuple[datetime, str]]], records: Iterabl
     session's first step (a hand-off child's first turn) goes to the step open at that time
     in any session (the latest started before it); before the task's first step, to
     `(none)`. Every step is listed, even with no tokens; the rows sum to the records. Each row
-    also carries `cost` (USD per category, transcript_usage.cost) and `agent_costs`.
+    also carries `cost` (USD per category, transcript_usage.cost) and `agent_costs`, and the models
+    that spent (transcript_usage.models): `models` of the main thread, `agent_models` per agent type.
     A row's `tokens` and `cost` already include its subagents: `agents` and `agent_costs` break
     that sum down by agent type, so adding them to it counts the agents twice."""
     rows: dict[tuple[str, int], dict] = {}
+    spenders: dict[int, dict[str, list[dict]]] = {}  # id(row) -> agent type ("" = main thread) -> its records
     times: dict[str, list[datetime]] = {}
     for sid, steps in marks.items():
         times[sid] = [t for t, _ in steps]
@@ -477,11 +479,16 @@ def split_by_step(marks: dict[str, list[tuple[datetime, str]]], records: Iterabl
             row = rows.setdefault((sid, -1), {"skill": NONE, "session": sid, "start": "", "tokens": _zero(), "agents": {},
                                               "cost": tu.zero_cost(), "agent_costs": {}})
         spent = tu.cost(rec)
+        spenders.setdefault(id(row), {}).setdefault(rec.get("agent") or "", []).append(rec)
         row["tokens"] = _plus(row["tokens"], rec["usage"])
         row["cost"] = _plus(row["cost"], spent)
         if rec.get("agent"):
             row["agents"][rec["agent"]] = _plus(row["agents"].get(rec["agent"], _zero()), rec["usage"])
             row["agent_costs"][rec["agent"]] = _plus(row["agent_costs"].get(rec["agent"], tu.zero_cost()), spent)
+    for row in rows.values():
+        used = {agent: tu.models(recs) for agent, recs in spenders.get(id(row), {}).items()}
+        row["models"] = used.pop("", [])
+        row["agent_models"] = used
     return sorted(rows.values(), key=lambda r: (r["start"] != "", r["start"], r["session"]))
 
 
@@ -697,8 +704,6 @@ RECONCILE_GRACE_S = 2 * 3600
 RECONCILE_CACHE = "reconcile-checked.json"
 LINK_GAP_S = 10 * 60
 FORGE_TIMEOUT_S = 20
-_GITLAB_MR_RE = re.compile(r"^https://([^/]+)/(.+?)/-/merge_requests/(\d+)(?:[/?#].*)?$")
-_GITHUB_PR_RE = re.compile(r"^https://github\.com/[^/]+/[^/]+/pull/\d+(?:[/?#].*)?$")
 
 
 def _utc(ts: datetime) -> str:
@@ -741,26 +746,21 @@ def task_mr_url(events: list[dict]) -> str:
 
 def forge_state(url: str, run=None) -> dict | None:
     """{state: open|merged|closed, at: UTC ts or '', branch: source branch} of an MR/PR; None when the
-    URL is not a GitLab MR or a github.com PR, or the forge CLI fails or answers something else."""
+    URL is not an MR/PR of a known forge, or the forge CLI fails or answers something else."""
     run = run or subprocess.run
-    if m := _GITLAB_MR_RE.match(url):
-        cmd = ["glab", "api", "--hostname", m[1], f"projects/{quote(m[2], safe='')}/merge_requests/{m[3]}"]
-        states, at, branch = {"opened": "open", "merged": "merged", "closed": "closed"}, "merged_at", "source_branch"
-    elif _GITHUB_PR_RE.match(url):
-        cmd = ["gh", "pr", "view", url, "--json", "state,mergedAt,headRefName"]
-        states, at, branch = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}, "mergedAt", "headRefName"
-    else:
+    f, cmd = next(((f, cmd) for f in FORGES.values() if (cmd := f.url_argv(url))), (None, None))
+    if not f:
         return None
     try:
         got = run(cmd, capture_output=True, text=True, timeout=FORGE_TIMEOUT_S)
         data = json.loads(got.stdout, strict=False) if got.returncode == 0 else None  # glab can emit raw control chars
     except (OSError, ValueError, subprocess.SubprocessError):  # ValueError: JSON and UTF-8 decode errors
         return None
-    if not isinstance(data, dict) or data.get("state") not in states:
+    state, at, branch = f.url_state(data) if isinstance(data, dict) else ("", "", "")
+    if not state:
         return None
-    ts = _parse_ts(data.get(at) or "")
-    return {"state": states[data["state"]], "at": _utc(ts) if ts else "",
-            "branch": data.get(branch) if isinstance(data.get(branch), str) else ""}
+    ts = _parse_ts(at or "")
+    return {"state": state, "at": _utc(ts) if ts else "", "branch": branch if isinstance(branch, str) else ""}
 
 
 def _reconcile_one(tid: str, events: list[dict], run, now: float) -> tuple[str, str, str] | None:

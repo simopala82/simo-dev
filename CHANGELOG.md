@@ -1,17 +1,16 @@
-## 2.2.0 (2026-12-17)
+## 2.3.0 (2026-12-23)
 
 ### Features
-- feat(simo-dev): pass the approved mockup to autorun step agents
-- feat(simo-dev): show a mockup at task-intake's direction gate for UI changes
-- feat(simo-dev): dashboard chart of tasks started per day/week by outcome
-- feat(simo-dev): task-intake phases as dashboard steps and app chapters
-- feat(simo-dev): autorun runs each plan task in its own subagent
-- feat(simo-dev): task-intake runs a simplify pass after implementing
+- feat(simo-dev): make the forge of a git host configurable
+- feat(simo-dev): ship Jira and GitHub Issues as built-in trackers
+- feat(simo-dev): report the red test in task-intake and autorun
+- feat(simo-dev): show models per step and each scheduled run in the flow dashboard
+- feat(simo-dev): show scheduled-task token cost in the dashboard
+- feat(simo-dev): filter the flow dashboard task table by repo
 
 ### Bug Fixes
-- fix(simo-dev): resolve grill-me's approved mockup for phase 6 and autorun
-- fix(simo-dev): root skill doc refs to the plugin root, forbid the install path in skills
-- fix(simo-dev): resolve skill lib/ refs from the skill dir, add lib-ref test
+- fix(simo-dev): delete remote branch on GitHub merge in task-intake
 
 ### Other Changes
-- docs(simo-dev): flow, side skills and skill reference in the team README
+- refactor(simo-dev): one module per git forge, same MR follow-up and merge commands
+- refactor(simo-dev): remove the unused json_field.py

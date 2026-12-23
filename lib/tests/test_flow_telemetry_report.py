@@ -492,3 +492,16 @@ def test_attribute_session_mode_prints_only_the_summary(env, capsys):
     assert ft.main(["attribute", "--session", "sid1"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 1 and out[0].startswith("attribution: total=")
+
+
+def test_split_by_step_names_the_models_of_the_main_thread_and_of_each_agent_type():
+    marks = {"s1": [(ft._parse_ts("2026-01-05T10:00:00Z"), "simo-dev:commit")]}
+    used = {key: 0 for key in ft.tu.KEYS} | {"output_tokens": 5}
+    rows = ft.split_by_step(marks, [
+        {"sid": "s1", "ts": "2026-01-05T09:00:00Z", "usage": used, "model": "claude-haiku-5-5"},
+        {"sid": "s1", "ts": "2026-01-05T10:01:00Z", "usage": used, "model": "claude-opus-5-5"},
+        {"sid": "s1", "ts": "2026-01-05T10:02:00Z", "usage": used, "model": "claude-sonnet-5-5", "agent": "example:reviewer",
+         "launch": "2026-01-05T10:02:00Z"}])
+    assert [(r["skill"], r["models"], r["agent_models"]) for r in rows] == [
+        (ft.NONE, ["claude-haiku-5-5"], {}),
+        ("simo-dev:commit", ["claude-opus-5-5"], {"example:reviewer": ["claude-sonnet-5-5"]})]

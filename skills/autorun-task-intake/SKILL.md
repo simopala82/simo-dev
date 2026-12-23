@@ -46,9 +46,9 @@ Each answer: task-intake's gate event, with `skill=simo-dev:autorun-task-intake`
 | 3 direction | the recommended approach; no grill-me; no ticket → never create a ticket, note it; existing ticket → phase 3 as written |
 | 4 plan | small → skipped as written; else a plan file (`${CLAUDE_PLUGIN_ROOT}/skills/task-intake/lib/plan-file.md`), one critique round, fix the medium-or-worse findings the direction settles, the conservative side of the rest, noted, then approve |
 | 5 worktree | `ASK:` / `STOP:` → park |
-| 6 implement | a choice the plan leaves open → the most conservative, reversible option, noted `[fork]`; work outside direction and plan → skipped, noted `[deferred]`. Plan file → each `### Task N:` in a step agent: the Driver section of this skill's `step-agent.md` |
+| 6 implement | a choice the plan leaves open → the most conservative, reversible option, noted `[fork]`; work outside direction and plan → skipped, noted `[deferred]`. Plan file → each `### Task N:` in a step agent: the Driver section of this skill's `step-agent.md`. No plan file → note each red test yourself, as `[gate] Task 1: red <command> → <failure>` |
 | 7 review | as written |
-| 8 MR | `ASK: scope_fetch_cmd` → answer `-` (skip), noted |
+| 8 MR | `ASK: scope_fetch_cmd` → answer `-` (skip), noted. The report's red tests: from the `[gate] Task N: red` notes, per task a failure over a `none` |
 | 9 follow-up | a failure not ours, a comment that needs a decision, a third fix round → park |
 | 10 merge | park |
 
@@ -72,5 +72,5 @@ One line per decision through `note` (block above): `[gate]`, `[fork]`, `[deferr
 
 1. `git -C "<WT>" status --porcelain --untracked-files=all` (before phase 5: the session's checkout, by its absolute path): each path → `[blocker] <path> not in the MR`; the command fails → `[blocker] dirty-tree check could not run`.
 2. `python3 "$R/lib/autorun_state.py" stop --repo "<WT>"` (after phase 5), then `ScheduleWakeup` with `stop: true`: a wakeup an earlier turn queued would fire anyway.
-3. Recap from `notes`, as chat text: "Done unattended, up to the merge gate." or "Parked unattended: <blocker>."; then numbered decisions, blockers, deferred spawns, deferred work, the MR link and pipeline status, the `/loop` warning if any.
+3. Recap from `notes`, as chat text: "Done unattended, up to the merge gate." or "Parked unattended: <blocker>."; then numbered decisions, blockers, deferred spawns, deferred work, the red tests, the MR link and pipeline status, the `/loop` warning if any.
 4. At phase 10 ask its "Merge <MR>?"; anywhere else ask the user to take over. The answer goes to interactive task-intake: phases 10-11 as written, or a decision number → revisit it, then park again from step 1.

@@ -7,20 +7,24 @@
 Reads the task files of lib/flow_telemetry.py, the sessions' transcripts
 (lib/transcript_usage.py) and the tracker config's browse_url (lib/tracker_config.py)
 read-only, and writes one self-contained HTML file in views (tabs with the script: Overview,
-Charts, Tasks in a sticky header; one select narrows all three to the tasks started in the last PERIODS days): summary
+Charts, Tasks, Scheduled in a sticky header; one select narrows all four to the tasks or runs started in the last PERIODS days): summary
 cards under the header on every view, the cost of every
 step summed by skill across the tasks (step_totals), an overview row
 per task with its estimated $ cost as a bar stacked by token category (transcript_usage.PRICES,
 each record at its own model's price) and its status (running, stale, archived: every session
 archived in the Claude desktop app's store ($SIMO_DEV_DESKTOP_SESSIONS), or done with the
 outcome's result; set_status) and running tasks first, then stale, archived, done (sortable,
-filterable by text and by status chips, paged PAGE_SIZE tasks at a time, reloaded every REFRESH_MIN minutes
+filterable by text, by status chips and by repo, paged PAGE_SIZE tasks at a time, reloaded every REFRESH_MIN minutes
 (keeping that view), and groupable by status or by task tree with a small inline script the page
 does not need), then per task a collapsible section (with the script: only the one whose row was
 clicked, as a side panel over the page, and that task's session rows) with a timeline (steps, subagents,
-human waits, gates, retries), the subagents and gates listed in clear, the tokens of
-each step, and links to its parent task and follow-ups. The task tree comes from the
-`task_link` events (`flow_telemetry.py start --parent-task`).
+human waits, gates, retries), the subagents and gates listed in clear, the tokens and the models of
+each step and of its subagents, and links to its parent task and follow-ups. The task tree comes from the
+`task_link` events (`flow_telemetry.py start --parent-task`). The Scheduled view shows the desktop
+app's scheduled-task runs of the last max(PERIODS) days (lib/scheduled_usage.py, same store): per task
+the mean $ and tokens of a quiet run (no PushNotification call), the mean $ of a notified one and the
+$ per day, then each task's $ per day; the scheduled session files it had to skip are named there. A task's row
+opens its runs in the same side panel: model, outcome, the app's summary or error, tokens and $ of each.
 
 What no event records is derived from the transcripts at render time:
 - a step (flow_telemetry.step_marks: a flow step's step_start, a retry of another flow
@@ -67,12 +71,13 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flow_telemetry as ft  # noqa: E402
+import scheduled_usage as su  # noqa: E402
 import tracker_config as tc  # noqa: E402
 import transcript_usage as tu  # noqa: E402
 
 _usd = ft._usd
 WAIT_MIN_S = 60
-CACHE_VERSION = 5  # bump whenever marks(), _to_disk() or the read_usage record shape changes: a matching fingerprint alone would reuse stale entries
+CACHE_VERSION = 6  # bump whenever marks(), _to_disk() or the read_usage record shape changes: a matching fingerprint alone would reuse stale entries
 INTAKE_DEDUP_S = 60
 INTAKE = "simo-dev:task-intake"
 INTAKE_SKILLS = frozenset({INTAKE, "simo-dev:task-intake-lite"})  # each writes a session line before its own start
@@ -262,7 +267,7 @@ def waits(rows: list[list[str]]) -> list[tuple[datetime, datetime]]:
     return out
 
 
-def subagent(path: str) -> dict | None:
+def subagent(path: str, models: list[str]) -> dict | None:
     times = [t for t in (_ts(o.get("timestamp")) for o in _lines(path)) if t]
     if not times:
         return None
@@ -273,7 +278,12 @@ def subagent(path: str) -> dict | None:
     if not isinstance(meta, dict):
         meta = {}
     return {"type": tu.agent_type(path), "description": str(meta.get("description") or ""),
-            "start": min(times), "end": max(times)}
+            "models": models, "start": min(times), "end": max(times)}
+
+
+def _names(value) -> list[str]:
+    """A list of model ids read back from a file; anything else in it is dropped."""
+    return [m for m in value if isinstance(m, str)] if isinstance(value, list) else []
 
 
 def _fingerprint(main: str, agents: list[str]) -> list:
@@ -310,7 +320,8 @@ def _from_disk(data: dict) -> dict:
         start, end = _ts(s["start"]), _ts(s["end"])
         if not start or not end:
             raise ValueError("bad subagent span")
-        subs.append({"type": str(s["type"]), "description": str(s["description"]), "start": start, "end": end})
+        subs.append({"type": str(s["type"]), "description": str(s["description"]), "models": _names(s["models"]),
+                     "start": start, "end": end})
     return {"marks": rows, "title": title, "records": records, "subagents": subs}
 
 
@@ -333,10 +344,12 @@ def read_session(sid: str, disk: dict | None = None) -> dict | None:
         except (KeyError, TypeError, ValueError):
             pass
     records: dict[str, dict] = {}
+    models: dict[str, list[str]] = {}
     for path in [main, *agents]:
         got = tu.read_usage(path)
         if not got:
             continue
+        models[path] = tu.models(got[0].values())
         agent = "" if path == main else tu.agent_type(path)
         launch = tu.launch_ts(got[0]) if agent else ""
         records.update({k: {"ts": r["ts"], "usage": r["usage"], "agent": agent, "launch": launch,  # all the page reads
@@ -344,7 +357,7 @@ def read_session(sid: str, disk: dict | None = None) -> dict | None:
                         for k, r in got[0].items()})
     objs = _lines(main)
     raw = {"marks": marks(objs), "title": session_title(objs), "records": records,
-           "subagents": [s for s in (subagent(p) for p in agents) if s]}
+           "subagents": [s for s in (subagent(p, models.get(p, [])) for p in agents) if s]}
     if disk is not None:
         disk[sid] = {"key": key, "data": _to_disk(raw)}
     return raw
@@ -521,12 +534,14 @@ def _costs_ok(costs) -> bool:
                                            for k in tu.KEYS)
 
 
-def _steps_from(rows, end) -> tuple[list[dict], dict, dict, bool]:
+def _steps_from(rows, end) -> tuple[list[dict], dict, dict, bool, list[str]]:
     """by_step rows (split_by_step, or an attribution event's) as timed steps: a step ends at the next
     step's start in any session, the last at `end`; `(none)` rows sum into the second and third
     values (tokens, cost). A row with no `cost` (an event from before costs) is priced at the
-    fallback and makes the fourth value True; an agent's missing cost does not, it is a breakdown."""
+    fallback and makes the fourth value True; an agent's missing cost does not, it is a breakdown.
+    The fifth value is the models of the `(none)` rows; a row with no `models` (an older event) has none."""
     unattributed, unattributed_cost, estimated, steps = _zero(), tu.zero_cost(), False, []
+    unattributed_models: list[str] = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not _counts_ok(row.get("tokens")):
             continue
@@ -539,11 +554,14 @@ def _steps_from(rows, end) -> tuple[list[dict], dict, dict, bool]:
         if row.get("skill") == ft.NONE or not start:
             unattributed = _add(unattributed, tokens)
             unattributed_cost = _add(unattributed_cost, row_cost)
+            unattributed_models += [m for m in _names(row.get("models")) if m not in unattributed_models]
             continue
         agents = row.get("agents") if isinstance(row.get("agents"), dict) else {}
         agent_costs = row.get("agent_costs") if isinstance(row.get("agent_costs"), dict) else {}
+        agent_models = row.get("agent_models") if isinstance(row.get("agent_models"), dict) else {}
         agents = {str(k): _add(_zero(), v) for k, v in agents.items() if _counts_ok(v)}
         steps.append({"skill": str(row.get("skill") or "?"), "session": str(row.get("session") or ""), "start": start,
+                      "models": _names(row.get("models")), "agent_models": {k: _names(agent_models.get(k)) for k in agents},
                       "tokens": tokens, "agents": agents, "cost_split": row_cost, "cost": tu.dollars(row_cost),
                       "agent_costs": {k: _add(tu.zero_cost(), agent_costs[k]) if _costs_ok(agent_costs.get(k)) else tu.estimate(v)
                                       for k, v in agents.items()}})
@@ -551,7 +569,7 @@ def _steps_from(rows, end) -> tuple[list[dict], dict, dict, bool]:
     for i, step in enumerate(steps):
         nxt = steps[i + 1]["start"] if i + 1 < len(steps) else end
         step["end"] = max(nxt, step["start"]) if nxt else step["start"]
-    return steps, unattributed, unattributed_cost, estimated
+    return steps, unattributed, unattributed_cost, estimated, unattributed_models
 
 
 def _task_until(timed: list[tuple], outcomes: list[tuple]) -> dict[str, datetime]:
@@ -635,7 +653,7 @@ def build_task(task_id: str, events: list[dict], owned: dict | None = None, cach
         end = outcomes[-1][0]
     else:
         end = max([t for t, _ in timed] + ([act["last"]] if act["last"] else [])) if timed else None
-    steps, unattributed, unattributed_cost, estimated = _steps_from(
+    steps, unattributed, unattributed_cost, estimated, unattributed_models = _steps_from(
         ft.split_by_step(ft.step_marks(events), act["records"].values()), end)
     per_session: dict[str, dict] = {}
     per_session_cost: dict[str, dict] = {}
@@ -664,7 +682,7 @@ def build_task(task_id: str, events: list[dict], owned: dict | None = None, cach
         unpriced = [m for m in raw_unpriced if isinstance(m, str)] if isinstance(raw_unpriced, list) else []
         from_by_step = isinstance(attrs[-1].get("by_step"), list)
         if from_by_step:
-            steps, unattributed, unattributed_cost, estimated = _steps_from(attrs[-1]["by_step"], end)
+            steps, unattributed, unattributed_cost, estimated, unattributed_models = _steps_from(attrs[-1]["by_step"], end)
         else:
             raw_by_skill = attrs[-1].get("by_skill")
             by_skill = {k: v for k, v in raw_by_skill.items() if isinstance(v, dict)} if isinstance(raw_by_skill, dict) else {}
@@ -695,7 +713,7 @@ def build_task(task_id: str, events: list[dict], owned: dict | None = None, cach
         "waits": spans, "wait_s": _union_s(spans), "markers": markers,
         "total": total, "cost": tu.dollars(cost_split), "cost_split": cost_split, "estimated": estimated,
         "unpriced": unpriced, "source": source, "by_skill": by_skill, "unattributed": unattributed,
-        "unattributed_cost": unattributed_cost,
+        "unattributed_cost": unattributed_cost, "unattributed_models": unattributed_models,
         "intake": intake, "review_rounds": _rounds(events, "simo-dev:review-loop"),
         "followup_rounds": _rounds(events, "simo-dev:mr-followup"),
         "sessions": session_rows, "root": order[0] if order else "",
@@ -707,11 +725,6 @@ STATUS_RANK = {"running": 0, "stale": 1, "archived": 2, "done": 3, "untracked": 
 
 
 ARCHIVED_RE = re.compile(rb'"isArchived"\s*:\s*true')
-
-
-def desktop_sessions_dir() -> Path:
-    return Path(os.environ.get("SIMO_DEV_DESKTOP_SESSIONS")
-                or os.path.expanduser("~/Library/Application Support/Claude/claude-code-sessions"))
 
 
 def archived_sessions(directory: Path) -> set[str]:
@@ -779,7 +792,9 @@ table{border-collapse:collapse;width:100%;margin:8px 0;font-variant-numeric:tabu
 th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:right;white-space:nowrap}
 th{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 th:first-child,td:first-child{text-align:left}tr.top td{background:color-mix(in srgb,var(--accent) 9%,transparent);font-weight:600}
-table.steps td:nth-child(2),table.steps th:nth-child(2){text-align:left}td small{font-size:11px}
+table.steps :is(td,th):nth-child(-n+3),table.sched :is(td,th):nth-child(2),table.runs :is(td,th):nth-child(3),table.runs :is(td,th):nth-child(4),
+table.runs :is(td,th):nth-child(5){text-align:left}table.runs td:nth-child(5){white-space:normal;min-width:200px}
+table.steps :is(td,th){padding:8px 6px}table.sched td:nth-child(2),table.sched th{white-space:normal}table.sched td:nth-child(2){min-width:170px}td small{font-size:11px}
 .wrap{overflow-x:auto}svg{max-width:100%;height:auto}svg.tl{min-width:880px}
 svg text{fill:var(--fg);font-size:11px}svg .lane{fill:var(--muted)}
 .s0{fill:var(--step0)}.s1{fill:var(--step1)}.sub{fill:var(--sub);opacity:.75}.wait{fill:var(--wait);opacity:.8}
@@ -802,8 +817,8 @@ font:400 12px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;box-shad
 .toolbar{position:sticky;top:var(--hdr-h);z-index:4;background:var(--surface);margin:0 -22px;padding:10px 22px 4px;border-bottom:1px solid var(--line)}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 6px}
 #filter{flex:1 1 240px;max-width:420px}
-#filter,#group,#status,#pager button{padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:inherit;font-size:13px}
-#filter:focus,#group:focus,header.top #period:focus{outline:2px solid var(--accent);outline-offset:1px}
+#filter,#group,#status,#repo,#pager button{padding:7px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:inherit;font-size:13px}
+#filter:focus,#group:focus,#repo:focus,header.top #period:focus{outline:2px solid var(--accent);outline-offset:1px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
 .chip b{font-weight:600;color:var(--muted)}.chip i{width:8px;height:8px;border-radius:50%;display:inline-block;border:1px solid var(--muted)}
@@ -813,7 +828,7 @@ font:400 12px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;box-shad
 th.sortable{cursor:pointer}th[data-dir=asc]::after{content:" \\25B2"}th[data-dir=desc]::after{content:" \\25BC"}
 tr.group td{background:var(--panel);font-weight:600;text-align:left}
 tr.sess td{font-size:12px;color:var(--muted)}tr.sess td:first-child{padding-left:20px}
-tr.task-row{cursor:pointer}tr.task-row:hover td,tr.sel td,tr.sel~tr.sess td{background:var(--panel)}
+tr.task-row,tr.sched-row{cursor:pointer}tr.task-row:hover td,tr.sched-row:hover td,tr.sel td,tr.sel~tr.sess td{background:var(--panel)}
 header.top details.legend-box{order:4;position:relative}
 header.top details.legend-box>summary{list-style:none;cursor:pointer;color:var(--hdr-muted);font-size:12px;padding:4px 10px;border-radius:8px;background:rgba(255,255,255,.06)}
 header.top details.legend-box>summary::-webkit-details-marker{display:none}header.top details.legend-box>summary::before{content:"\\24D8  "}
@@ -843,7 +858,7 @@ nav.tabs select option{color:var(--fg);background:var(--surface)}
 .badge{white-space:nowrap;display:inline-block;padding:1px 8px;border:1px solid transparent;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.02em}
 .st-untracked{color:var(--muted);border-color:var(--line);border-style:dashed}.st-running{color:var(--gate);background:color-mix(in srgb,var(--gate) 14%,transparent)}
 .st-stale{color:var(--wait);background:color-mix(in srgb,var(--wait) 16%,transparent)}.st-archived{color:var(--muted);border-color:var(--line);border-style:dotted}
-.st-done{color:var(--muted);background:var(--panel)}.st-closed{color:var(--retry);background:color-mix(in srgb,var(--retry) 14%,transparent)}
+.st-done{color:var(--muted);background:var(--panel)}.st-closed,.st-error{color:var(--retry);background:color-mix(in srgb,var(--retry) 14%,transparent)}
 .cbar{display:flex;width:70px;height:9px;margin:0 0 2px auto;background:var(--panel);border-radius:2px;overflow:hidden}.cbar.thin{height:5px}.cbar i{display:block;height:100%}
 .cbar .k-in{background:var(--k-in)}.cbar .k-cw{background:var(--k-cw)}.cbar .k-cr{background:var(--k-cr)}.cbar .k-out{background:var(--k-out)}
 .pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 6px;font-size:13px;color:var(--muted)}
@@ -873,6 +888,10 @@ def _dur(start, end) -> str:
 
 def _short(skill: str) -> str:
     return skill.removeprefix("simo-dev:")
+
+
+def _models(ids: list[str]) -> str:
+    return ", ".join(m.removeprefix("claude-") for m in ids) or "—"
 
 
 def _name(m: dict) -> str:
@@ -1001,11 +1020,11 @@ def timeline_svg(task: dict) -> str:
     parts = [f'<text class="lane" x="0" y="{y(lane) + 14}">{lane}</text>' for lane in LANES]
     for i, s in enumerate(task["steps"]):
         parts.append(bar("steps", s["start"], s["end"], f"s{i % 2}",
-                         f"{i + 1}. {s['skill']} · {_dur(s['start'], s['end'])} · {_usd(s['cost'])}",
+                         f"{i + 1}. {s['skill']} · {_models(s['models'])} · {_dur(s['start'], s['end'])} · {_usd(s['cost'])}",
                          _short(s["skill"]), str(i + 1)))
     for s in task["subagents"]:
         parts.append(bar("subagents", s["start"], s["end"], "sub",
-                         f"{s['type']} · {s['description']} · {_dur(s['start'], s['end'])}"))
+                         f"{s['type']} · {_models(s['models'])} · {s['description']} · {_dur(s['start'], s['end'])}"))
     for a, b in task["waits"]:
         parts.append(bar("waits", a, b, "wait", f"human wait · {_dur(a, b)}"))
     for m in task["markers"]:
@@ -1023,7 +1042,7 @@ def timeline_svg(task: dict) -> str:
 
 
 def events_list(task: dict) -> str:
-    items = [(s["start"], " · ".join(x for x in (_hm(s["start"])[11:], s["type"], s["description"], _dur(s["start"], s["end"])) if x))
+    items = [(s["start"], " · ".join(x for x in (_hm(s["start"])[11:], s["type"], _models(s["models"]), s["description"], _dur(s["start"], s["end"])) if x))
              for s in task["subagents"]]
     items += [(m["ts"], f'{_hm(m["ts"])[11:]} · {m["kind"]} · {m["label"]}') for m in task["markers"]]
     if not items:
@@ -1063,17 +1082,18 @@ def tokens_table(task: dict) -> str:
     top = max(range(len(steps)), key=lambda i: steps[i]["cost"]) if steps else -1
     rows = []
     for i, s in enumerate(steps):
-        rows.append(f'<tr{TOP if i == top else ""}><td>{i + 1}</td><td>{_e(s["skill"])}</td><td>{_hm(s["start"])}</td>'
+        rows.append(f'<tr{TOP if i == top else ""}><td>{i + 1}</td><td>{_e(s["skill"])}</td><td>{_e(_models(s["models"]))}</td><td>{_hm(s["start"])}</td>'
                     f'<td>{_dur(s["start"], s["end"])}</td>{_counts_cells(s["tokens"], s["cost"])}</tr>')
         agent_costs = s.get("agent_costs", {})
         spent = {name: tu.dollars(agent_costs.get(name) or tu.estimate(c)) for name, c in s.get("agents", {}).items()}
         for name, c in sorted(s.get("agents", {}).items(), key=lambda kv: -spent[kv[0]]):
-            rows.append(f'<tr class="muted"><td></td><td>↳ {_e(name)}</td><td></td><td></td>{_counts_cells(c, spent[name])}</tr>')
+            rows.append(f'<tr class="muted"><td></td><td>↳ {_e(name)}</td><td>{_e(_models(s["agent_models"][name]))}</td><td></td><td></td>'
+                        f'{_counts_cells(c, spent[name])}</tr>')
     if sum(unattributed.values()):
-        rows.append(f'<tr class="muted"><td></td><td>before the first step</td><td></td><td></td>'
+        rows.append(f'<tr class="muted"><td></td><td>before the first step</td><td>{_e(_models(task["unattributed_models"]))}</td><td></td><td></td>'
                     f'{_counts_cells(unattributed, tu.dollars(task.get("unattributed_cost") or tu.estimate(unattributed)))}</tr>')
-    total = f'<tr><td></td><td>total</td><td></td><td></td>{_counts_cells(task["total"], task["cost"])}</tr>'
-    return (f'{note}<div class="wrap"><table class="steps"><tr><th>#</th><th>step</th><th>start (UTC)</th><th>took</th>{TOKEN_HEAD}</tr>'
+    total = f'<tr><td></td><td>total</td><td></td><td></td><td></td>{_counts_cells(task["total"], task["cost"])}</tr>'
+    return (f'{note}<div class="wrap"><table class="steps"><tr><th>#</th><th>step</th><th>model</th><th>start (UTC)</th><th>took</th>{TOKEN_HEAD}</tr>'
             f'{"".join(rows)}{total}</table></div>')
 
 
@@ -1167,7 +1187,7 @@ def overview(models: list[dict]) -> str:
         sessions = m.get("sessions", [])
         seen = sum(m["total"].get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
         attrs = (f'class="task-row" data-id="{_e(m["id"])}" data-text="{_e(_text_key(m))}" '
-                 f'data-status="{m["status"]}" data-start="{int(m["start"].timestamp()) if m["start"] else ""}" '
+                 f'data-status="{m["status"]}" data-repo="{_e(m["repo"])}" data-start="{int(m["start"].timestamp()) if m["start"] else ""}" '
                  f'data-tree="{_e(tr["root"])}" data-tree-title="{_e(names.get(tr["root"], tr["root"]))}" '
                  f'data-depth="{tr["depth"]}" data-tree-order="{tr["order"]}" '
                  f'data-w="{m["cost"]:.6f}" data-est="{int(_rough_flag(m))}" data-cr="{m["total"].get("cache_read_input_tokens", 0)}" data-seen="{seen}"')
@@ -1188,7 +1208,13 @@ def overview(models: list[dict]) -> str:
                             f'{_usd(s["cost"])}</td><td></td></tr>')
     chips = "".join(f'<button type="button" class="chip" data-v="{v}">{"" if v == "all" else "<i></i>"}{v} <b></b></button>'
                     for v in ("all", *STATUS_RANK))
+    per_repo: dict[str, int] = {}
+    for m in models:
+        per_repo[m["repo"]] = per_repo.get(m["repo"], 0) + 1
+    repos = "".join(f'<option value="{_e(r)}">{_e(r or "n/a")} ({per_repo[r]})</option>'
+                    for r in sorted(per_repo, key=lambda r: (r == "", -per_repo[r], r)))
     controls = (f'<div class="toolbar"><div class="chips" id="chips" hidden>{chips}</div><div class="controls"><input type="search" id="filter" placeholder="filter by name, repo, branch, ticket, status" hidden>'
+                f'<select id="repo" hidden><option value="all">all repos</option>{repos}</select>'
                 '<select id="status" hidden><option value="all">all statuses</option><option value="running">running</option>'
                 '<option value="stale">stale</option><option value="archived">archived</option><option value="done">done</option><option value="untracked">untracked</option></select>'
                 '<select id="group" hidden><option value="none">no grouping</option><option value="status">group by status</option>'
@@ -1228,7 +1254,9 @@ def _nice_count(value: float) -> float:
     return 4 * max(1, math.ceil(_nice(value / 4)))
 
 
-def _tok(value: float) -> str:
+def _tok(value: float | None) -> str:
+    if value is None:
+        return "—"
     return f"{value / 1e6:.1f}M" if value >= 1e6 else f"{value / 1e3:.1f}k" if value >= 1e3 else f"{value:.0f}"
 
 
@@ -1514,11 +1542,96 @@ def charts(models: list[dict], now: datetime | None = None) -> str:
     return (f'<h2>Charts{tip}</h2>{_per_period("charts", models, now, chart_grid)}')
 
 
+SCHED_DAYS = 31
+SCHED_SKIPPED_SHOWN = 5
+
+
+def scheduled_tables(runs: list[dict]) -> str:
+    """The scheduled runs of one period: one row per task, then the $ of each task per day (newest SCHED_DAYS days)."""
+    if not runs:
+        return '<p class="muted">no scheduled run in the period</p>'
+    approx = "≈" if any(r["unpriced"] for r in runs) else ""
+    tasks = su.by_task(runs)
+
+    def usd(value):
+        return "—" if value is None else f"{approx}{_usd(value)}"
+
+    body = "".join(
+        f'<tr class="sched-row" data-id="{_e(t["task"])}"><td class="wrapit"><a href="#sched-{_e(t["task"])}">{_e(t["task"])}</a></td>'
+        f'<td>{_e(_models(t["models"]))}</td><td>{t["runs"]}</td><td>{t["quiet"]}</td><td>{usd(t["quiet_cost"])}</td>'
+        f'<td>{_tok(t["quiet_tokens"])}</td><td>{usd(t["notified_cost"])}</td>'
+        f'<td>{usd(t["cost"])}</td><td>{t["days"]}</td><td>{usd(t["per_day"])}</td></tr>' for t in tasks)
+    cells: dict[str, dict[str, dict]] = {}
+    for c in su.by_day(runs):
+        cells.setdefault(c["day"], {})[c["task"]] = c
+    days = list(cells)  # by_day: newest first
+    shown = days[:SCHED_DAYS]
+    head = "".join(f"<th>{_e(t['task'])}</th>" for t in tasks)
+    rows = []
+    for day in shown:
+        tds = []
+        for t in tasks:
+            c = cells[day].get(t["task"])
+            tds.append(f'<td title="{c["runs"]} run(s), {c["quiet"]} quiet">{usd(c["cost"])}</td>' if c else "<td>—</td>")
+        rows.append(f"<tr><td>{day}</td><td>{usd(sum(c['cost'] for c in cells[day].values()))}</td>{''.join(tds)}</tr>")
+    more = (f'<p class="muted">the newest {SCHED_DAYS} of {len(days)} days with runs</p>' if len(days) > SCHED_DAYS else "")
+    return (f'<div class="wrap"><table class="sched"><tr><th>task</th><th>model</th><th>runs</th><th>quiet</th><th>$ per quiet run</th>'
+            f'<th>tokens per quiet run</th><th>$ per notified run</th><th>$ est.</th><th>days</th><th>$ per day</th></tr>{body}</table></div>'
+            f'<h2>Cost per day</h2>{more}<div class="wrap"><table class="sched-days"><tr><th>day (UTC)</th><th>total</th>{head}</tr>'
+            f'{"".join(rows)}</table></div>')
+
+
+def scheduled_section(task: str, runs: list[dict]) -> str:
+    """One scheduled task's runs, newest first, each with its subagents: a side panel as task_section's. It is outside the
+    period panes, so the script hides the rows (`data-start`) out of the period and re-sums the count and the $."""
+    rows = []
+    for r in sorted(runs, key=lambda r: r["start"], reverse=True):
+        secs = _secs(r["start"], r["end"])
+        approx = "≈" if r["unpriced"] else ""
+        attrs = f'data-start="{int(r["start"].timestamp())}"'
+        outcome = _e(r["outcome"]) + (' <span class="badge st-error">error</span>' if r["error"] else "")
+        rows.append(f'<tr class="run" {attrs} data-w="{r["cost"]:.6f}" data-est="{int(bool(approx))}"><td>{_hm(r["start"])}</td>'
+                    f'<td>{f"{secs:.0f}s" if secs < 60 else _dur(r["start"], r["end"])}</td><td>{_e(_models(r["models"]))}</td><td>{outcome}</td>'
+                    f'<td>{_e(r["error"] or r["summary"] or "—")}</td><td>{_tok(sum(r["tokens"].values()))}</td>'
+                    f'<td>{approx}{_usd(r["cost"])}</td><td>{_pct(cache_pct(r["tokens"]))}</td></tr>')
+        rows += [f'<tr class="run muted" {attrs}><td>↳ {_e(a["type"])}</td><td></td><td>{_e(_models(a["models"]))}</td><td></td><td></td>'
+                 f'<td>{_tok(sum(a["tokens"].values()))}</td><td>{"≈" if a["unpriced"] else ""}{_usd(a["cost"])}</td><td>{_pct(cache_pct(a["tokens"]))}</td></tr>'
+                 for a in r["agents"]]
+    approx = "≈" if any(r["unpriced"] for r in runs) else ""
+    count = f'{len(runs)} run{"" if len(runs) == 1 else "s"} · {approx}{_usd(sum(r["cost"] for r in runs))}'
+    return (f'<details class="task" id="sched-{_e(task)}"><summary><span class="name">{_e(task)}</span>'
+            f'<br><span class="muted run-total">{count}</span>'
+            '<button type="button" class="drawer-x" title="close (Esc)" aria-label="close">✕</button></summary>'
+            '<div class="wrap"><table class="runs"><tr><th>start (UTC)</th><th>took</th><th>model</th><th>outcome</th><th>summary</th>'
+            f'<th>tokens</th><th>$ est.</th><th>cache %</th></tr>{"".join(rows)}</table></div></details>')
+
+
+def scheduled(runs: list[dict], skipped: list[tuple[str, str]], now: datetime | None = None) -> str:
+    """The Scheduled view: the desktop app's scheduled-task runs (lib/scheduled_usage.py), one pane per PERIODS entry."""
+    now = now or datetime.now(timezone.utc)
+    tip = _tip(f"runs of the desktop app's scheduled tasks started in the last {max(PERIODS)} days (any time included), by "
+               "start (a Run now included); a run ends at the first human turn after it starts. "
+               f"quiet = the run made no {su.PUSH_TOOL} call (empty, for a task that notifies only when it finds something; "
+               "a task that never notifies is always quiet). model = the main thread's, the newest run's first. Click a task "
+               "for its runs. $ per day = over the days with runs. The filters of the task "
+               "table do not apply")
+    by_task: dict[str, list[dict]] = {}
+    for r in runs:
+        by_task.setdefault(r["task"], []).append(r)
+    panels = "".join(scheduled_section(task, by_task[task]) for task in sorted(by_task))
+    note = ""
+    if skipped:
+        listed = "; ".join(f"{Path(path).name}: {reason}" for path, reason in skipped[:SCHED_SKIPPED_SHOWN])
+        note = (f'<p class="muted">{len(skipped)} scheduled session file(s) skipped (unexpected format): {_e(listed)}'
+                f'{" …" if len(skipped) > SCHED_SKIPPED_SHOWN else ""}</p>')
+    return f'<h2>Scheduled tasks{tip}</h2>{note}{_per_period("sched", runs, now, scheduled_tables)}{panels}'
+
+
 SCRIPT = """
 (function(){
 var f=document.getElementById('filter'),g=document.getElementById('group'),st=document.getElementById('status'),
-tb=document.querySelector('#overview tbody'),chips=document.getElementById('chips'),bd=document.querySelector('div.backdrop');
-if(!f||!g||!st||!tb||!chips)return;f.hidden=false;g.hidden=false;chips.hidden=false;document.body.classList.add('js');
+tb=document.querySelector('#overview tbody'),chips=document.getElementById('chips'),rp=document.getElementById('repo'),bd=document.querySelector('div.backdrop');
+if(!f||!g||!st||!tb||!chips||!rp)return;f.hidden=false;g.hidden=false;chips.hidden=false;rp.hidden=false;document.body.classList.add('js');
 var hd=document.querySelector('header.top');function hh(){if(hd)document.documentElement.style.setProperty('--hdr-h',hd.offsetHeight+'px');}
 if(hd&&window.ResizeObserver)new ResizeObserver(hh).observe(hd);else window.addEventListener('resize',hh);
 var RANK={running:0,stale:1,archived:2,done:3,untracked:4};
@@ -1527,14 +1640,18 @@ var cols=document.querySelectorAll('#overview thead th').length;
 function subs(t){return sess.filter(function(s){return s.dataset.task===t.dataset.id;});}
 var pd=document.getElementById('period'),NOW=+document.body.dataset.now||Date.now()/1000;
 var pg=document.getElementById('pager'),page=0,size=+pg.dataset.size||25,cur='';pg.hidden=false;
+function usd(w){return '$'+(w>=0.01||!w?w.toFixed(2):w.toFixed(4));}
 function totals(rows){var w=0,cr=0,seen=0,est='';rows.forEach(function(r){w+=+r.dataset.w;cr+=+r.dataset.cr;seen+=+r.dataset.seen;if(r.dataset.est==='1')est='\\u2248';});
-return rows.length+(rows.length===1?' task':' tasks')+' \\u00b7 '+est+'$'+(w>=0.01||!w?w.toFixed(2):w.toFixed(4))+' \\u00b7 cache '+(seen?Math.round(100*cr/seen)+'%':'n/a');}
+return rows.length+(rows.length===1?' task':' tasks')+' \\u00b7 '+est+usd(w)+' \\u00b7 cache '+(seen?Math.round(100*cr/seen)+'%':'n/a');}
 function render(){[].forEach.call(tb.querySelectorAll('tr.group'),function(h){h.remove();});
 var q=f.value.trim().toLowerCase(),sv=st.value,mode=g.value,groups=[],by=Object.create(null),days=pd?+pd.value:0;
 function inPeriod(el){return !days||(el.dataset.start!==''&&NOW-(+el.dataset.start)<=days*86400);}
-function match(el){return (!q||(el.dataset.text||'').indexOf(q)>=0)&&inPeriod(el);}
+function base(el){return (!q||(el.dataset.text||'').indexOf(q)>=0)&&inPeriod(el);}
+function match(el){return base(el)&&(rp.value==='all'||el.dataset.repo===rp.value);}
 function shown(el){return match(el)&&(sv==='all'||el.dataset.status===sv);}
-var cnt={all:0};tasks.forEach(function(t){if(match(t)){cnt.all++;cnt[t.dataset.status]=(cnt[t.dataset.status]||0)+1;}});
+var cnt={all:0},rc=Object.create(null);tasks.forEach(function(t){if(match(t)){cnt.all++;cnt[t.dataset.status]=(cnt[t.dataset.status]||0)+1;}
+if(base(t)&&(sv==='all'||t.dataset.status===sv))rc[t.dataset.repo]=(rc[t.dataset.repo]||0)+1;});
+[].forEach.call(rp.options,function(o){if(o.value!=='all')o.textContent=(o.value||'n/a')+' ('+(rc[o.value]||0)+')';});
 [].forEach.call(chips.children,function(c){c.querySelector('b').textContent=cnt[c.dataset.v]||0;c.classList.toggle('on',c.dataset.v===sv);
 c.setAttribute('aria-pressed',c.dataset.v===sv?'true':'false');});
 tasks.forEach(function(t){t.hit=shown(t);
@@ -1557,20 +1674,24 @@ document.getElementById('shown').textContent='shown: '+totals(ordered)+(ordered.
 document.getElementById('pageno').textContent='page '+(page+1)+' / '+pages;
 document.getElementById('prev').disabled=page===0;document.getElementById('next').disabled=page>=pages-1;
 [].forEach.call(document.querySelectorAll('details.task'),function(d){d.hidden=d.id!==cur;if(d.id===cur)d.open=true;});
-if(bd)bd.hidden=!cur||(view!==''&&view!=='view-tasks');}
+[].forEach.call(document.querySelectorAll('tr.sched-row'),function(r){r.classList.toggle('sel','sched-'+r.dataset.id===cur);});
+if(bd)bd.hidden=!panelOn();}
+function panelOn(){return !!cur&&(view===''||viewOf('#'+encodeURIComponent(cur))===view);}
 function reset(){page=0;render();}
 function pick(id){cur=id;render();}
 function toggle(id){history.replaceState(null,'',location.pathname+location.search+(id?'#'+id:''));pick(id);}
 tasks.forEach(function(t){t.addEventListener('click',function(e){if(e.target.closest('a'))return;
 var id='task-'+t.dataset.id;toggle(id===cur?'':id);});});
+[].forEach.call(document.querySelectorAll('tr.sched-row'),function(r){r.addEventListener('click',function(e){if(e.target.closest('a'))return;
+var id='sched-'+r.dataset.id;toggle(id===cur?'':id);});});
 [].forEach.call(chips.children,function(c){c.addEventListener('click',function(){st.value=c.dataset.v;reset();});});
 [].forEach.call(document.querySelectorAll('details.task>summary'),function(s){s.addEventListener('click',function(e){
 if(e.target.closest('a'))return;e.preventDefault();if(e.target.closest('.drawer-x'))toggle('');});});
 if(bd)bd.addEventListener('click',function(){toggle('');});
-document.addEventListener('keydown',function(e){if(e.key==='Escape'&&cur&&view==='view-tasks'&&e.target!==f)toggle('');});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&panelOn()&&e.target!==f)toggle('');});
 document.getElementById('prev').addEventListener('click',function(){page--;render();});
 document.getElementById('next').addEventListener('click',function(){page++;render();});
-f.addEventListener('input',reset);g.addEventListener('change',reset);st.addEventListener('change',reset);
+f.addEventListener('input',reset);g.addEventListener('change',reset);st.addEventListener('change',reset);rp.addEventListener('change',reset);
 var KEY='simo-dev-dashboard-state',sorters=[],sortedBy=null;
 [].forEach.call(document.querySelectorAll('#overview thead th'),function(th,i){th.tabIndex=0;th.className='sortable';sorters[i]=sort;
 function sort(){var dir=th.dataset.dir==='asc'?'desc':'asc';sortedBy={i:i,dir:dir};
@@ -1580,20 +1701,24 @@ tasks.sort(function(a,b){var x=a.cells[i],y=b.cells[i],c;
 if(x.dataset.v!==undefined&&y.dataset.v!==undefined){c=parseFloat(x.dataset.v)-parseFloat(y.dataset.v);}
 else{c=x.textContent.localeCompare(y.textContent);}return dir==='asc'?c:-c;});reset();}
 th.addEventListener('click',sort);th.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();sort();}});});
-function set(el,v,d){el.value=v;if(el.value!==String(v))el.value=d;}
+function set(el,v,d){el.value=v;if(el.value!==String(v)||el.selectedIndex<0)el.value=d;}
 var PREF='simo-dev-dashboard-period';
-function period(){[].forEach.call(document.querySelectorAll('div.period[data-days],div.charts[data-days]'),function(d){d.hidden=d.dataset.days!==pd.value;});}
+function period(){[].forEach.call(document.querySelectorAll('div.period[data-days],div.charts[data-days],div.sched[data-days]'),function(d){d.hidden=d.dataset.days!==pd.value;});
+var days=+pd.value;[].forEach.call(document.querySelectorAll('table.runs'),function(t){var n=0,w=0,est='';
+[].forEach.call(t.querySelectorAll('tr.run'),function(r){r.hidden=!!days&&NOW-(+r.dataset.start)>days*86400;
+if(!r.hidden&&r.dataset.w!==undefined){n++;w+=+r.dataset.w;if(r.dataset.est==='1')est='\\u2248';}});
+t.closest('details').querySelector('.run-total').textContent=n+(n===1?' run':' runs')+' \\u00b7 '+est+usd(w);});}
 if(pd){var pv='0';try{pv=localStorage.getItem(PREF)||'0';}catch(e){}set(pd,pv,'0');period();
 pd.addEventListener('change',function(){try{localStorage.setItem(PREF,pd.value);}catch(e){}period();reset();});}
 var views=[].slice.call(document.querySelectorAll('section.view')),nav=document.querySelector('nav.tabs'),view='';
 function show(id){if(!views.some(function(v){return v.id===id;}))id=views[0].id;view=id;
-views.forEach(function(v){v.hidden=v.id!==id;});if(bd)bd.hidden=!cur||id!=='view-tasks';
+views.forEach(function(v){v.hidden=v.id!==id;});if(bd)bd.hidden=!panelOn();
 [].forEach.call(nav.querySelectorAll('a'),function(a){a.className=a.getAttribute('href')==='#'+id?'on':'';});}
 function viewOf(hash){var el;try{el=hash&&document.getElementById(decodeURIComponent(hash.slice(1)));}catch(e){el=null;}
 while(el&&!(el.tagName==='SECTION'&&el.classList.contains('view')))el=el.parentElement;return el?el.id:'';}
 if(nav&&views.length){nav.hidden=false;}
 var saved=null;try{saved=JSON.parse(sessionStorage.getItem(KEY)||'null');sessionStorage.removeItem(KEY);}catch(e){saved=null;}
-if(saved){f.value=saved.q||'';set(st,saved.st,'all');set(g,saved.g,'none');
+if(saved){f.value=saved.q||'';set(st,saved.st,'all');set(rp,saved.rp,'all');set(g,saved.g,'none');
 if(saved.sort&&sorters[saved.sort.i]){sorters[saved.sort.i]();if(saved.sort.dir==='desc')sorters[saved.sort.i]();}
 page=+saved.page||0;cur=saved.cur&&document.getElementById(saved.cur)?saved.cur:'';}
 if(nav&&views.length)show(viewOf(location.hash)||(saved&&saved.view)||views[0].id);
@@ -1603,14 +1728,14 @@ hh();
 var mins=+document.body.dataset.refresh||0,loaded=Date.now();
 if(mins)setInterval(function(){if(document.visibilityState!=='visible'||Date.now()-loaded<mins*60000)return;
 if(document.activeElement===f&&f.value)return;
-try{sessionStorage.setItem(KEY,JSON.stringify({q:f.value,st:st.value,g:g.value,page:page,sort:sortedBy,y:window.scrollY,view:view,cur:cur,
+try{sessionStorage.setItem(KEY,JSON.stringify({q:f.value,st:st.value,rp:rp.value,g:g.value,page:page,sort:sortedBy,y:window.scrollY,view:view,cur:cur,
 py:cur&&document.getElementById(cur)?document.getElementById(cur).scrollTop:0}));}catch(e){}
 location.reload();},10000);
 function openHash(keep){var v=viewOf(location.hash);if(v&&nav&&views.length)show(v);
 var el;try{el=location.hash&&document.getElementById(decodeURIComponent(location.hash.slice(1)));}catch(e){return;}
 if(el&&el.tagName==='DETAILS'){if(keep===true){cur=el.id;render();}else pick(el.id);}}
 window.addEventListener('hashchange',openHash);openHash(!!saved);
-[].forEach.call(document.querySelectorAll('a[href^="#task-"]'),function(a){a.addEventListener('click',function(e){
+[].forEach.call(document.querySelectorAll('a[href^="#task-"],a[href^="#sched-"]'),function(a){a.addEventListener('click',function(e){
 if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;
 var d=document.getElementById(a.getAttribute('href').slice(1));if(!d||d.tagName!=='DETAILS')return;e.preventDefault();
 if(nav&&views.length)show(viewOf('#'+d.id));toggle(d.id);});});
@@ -1651,7 +1776,7 @@ def task_section(m: dict, open_: bool = False, names: dict | None = None) -> str
             f'{related}<p class="muted">tokens from {_e(m["source"])}</p>{timeline_svg(m)}{events_list(m)}{tokens_table(m)}</details>')
 
 
-def render_html(models: list[dict], now: datetime | None = None) -> str:
+def render_html(models: list[dict], now: datetime | None = None, sched: tuple[list, list] = ([], [])) -> str:
     names = {m["id"]: _name(m) for m in models}
     sections = "".join(task_section(m, i == 0, names) for i, m in enumerate(_by_status(models)))
     now = now or datetime.now(timezone.utc)
@@ -1659,7 +1784,7 @@ def render_html(models: list[dict], now: datetime | None = None) -> str:
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>simo-dev flow dashboard</title><style>{CSS}</style></head><body data-refresh=\"{REFRESH_MIN}\" data-now=\"{int(now.timestamp())}\">"
-        f'{_views(models, sections, now)}<div class="backdrop" hidden></div><script>{SCRIPT}</script></body></html>\n')
+        f'{_views(models, sections, now, sched)}<div class="backdrop" hidden></div><script>{SCRIPT}</script></body></html>\n')
 
 
 def _legend_box() -> str:
@@ -1680,13 +1805,14 @@ def _tasks_label(models: list[dict]) -> str:
     return f"{len(models) - n} + {n} untracked" if n else str(len(models))
 
 
-def _views(models: list[dict], sections: str, now: datetime | None = None) -> str:
+def _views(models: list[dict], sections: str, now: datetime | None = None, sched: tuple[list, list] = ([], [])) -> str:
     """The header (title, tabs, period select, legend), the summary cards of the period, then the page's sections,
     one tab each once the script runs; without it they follow one another."""
     now = now or datetime.now(timezone.utc)
     views = [("overview", "Overview", _per_period("period", models, now, steps_overview)),
              ("charts", "Charts", charts(models, now)),
-             ("tasks", f"Tasks ({_tasks_label(models)})", f"{overview(models)}{sections}")]
+             ("tasks", f"Tasks ({_tasks_label(models)})", f"{overview(models)}{sections}"),
+             ("scheduled", "Scheduled", scheduled(*sched, now))]
     nav = "".join(f'<a href="#view-{key}">{_e(label)}</a>' for key, label, _ in views)
     return (f'<header class="top"><h1>simo-dev flow dashboard</h1><nav class="tabs" hidden>{nav}{period_select()}</nav>'
             f'<p class="gen">generated {_hm(now)} UTC · reloads every {REFRESH_MIN} min</p>{_legend_box()}</header>'
@@ -1711,7 +1837,7 @@ def build(directory: Path, only: str = "", cache_path: Path | None = None,
     store = SessionStore(disk)
     models = [build_task(task_id, events, bounds.get(task_id), store) for task_id, events in tasks]
     memo: dict = {}
-    archived = archived_sessions(desktop_sessions_dir())
+    archived = archived_sessions(su.store_dir())
     for m in models:
         ids = [s["id"] for s in m["sessions"]]
         m["archived"] = bool(ids) and all(sid in archived for sid in ids)
@@ -1761,7 +1887,7 @@ def main(argv: list[str] | None = None) -> int:
         models = build(ft.telemetry_dir(), args.task, default_cache(), now)
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(f"{out.name}.tmp.{os.getpid()}")
-        tmp.write_text(render_html(models, now), encoding="utf-8")
+        tmp.write_text(render_html(models, now, su.collect(su.store_dir(), now - timedelta(days=max(PERIODS)))), encoding="utf-8")
         os.chmod(tmp, 0o600)
         tmp.replace(out)
     except (ValueError, OSError) as exc:

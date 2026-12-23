@@ -1,6 +1,6 @@
 """Pins the trailing flags on every `transition_cmd "` call site in the skill bodies.
 
-The Jira binding (`jira_forward_transition.py`, not shipped in the published plugin) lifts a
+The Jira script (`lib/trackers/jira/jira_forward_transition.py`) lifts a
 Blocked flag only with `--clear-blocked` and otherwise exits 8. The post-push CodeReview call
 lives in `lib/mr_create.py` (pinned by `test_codereview_site_is_the_script` through its
 `CODEREVIEW_FLAGS` constant) and `lib/mr_followup.py` reaches it through the same function.
@@ -9,8 +9,8 @@ ticket Blocked (no `--clear-blocked`, rc 8 named), its post-merge call (phase 11
 
 Scans every `*.md` under `skills/` for the literal `transition_cmd "`, so a new call site
 spelled that way there changes the count and fails loudly. A call site elsewhere (`agents/`,
-`private/skills/`) or spelled differently is not seen. The GitHub binding side of the same
-contract is `test_github_transition_call_site_flags.py`, not shipped in the published plugin.
+`private/skills/`) or spelled differently is not seen. The GitHub side of the same
+contract is `test_github_transition_call_site_flags.py`.
 """
 import importlib.util
 from collections import Counter

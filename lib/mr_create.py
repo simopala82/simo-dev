@@ -133,6 +133,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from forges import FORGES, ForgeError  # noqa: E402
+
 LIB = Path(__file__).resolve().parent
 DETECT_REMOTE = LIB / "detect_remote.py"
 FILES = ("mr_ctx.json", "mr_diff.txt", "mr_draft", "mr_request.json", "mr_pres.json", "mr_body.md")
@@ -167,7 +170,7 @@ def sib(name: str, *args: str, out=None, capture_err: bool = False) -> subproces
 
 
 def forge(repo: str, *argv: str) -> subprocess.CompletedProcess | None:
-    """One glab/gh call in the worktree: cwd=repo, never -R. None when the binary cannot be run."""
+    """One forge CLI call in the worktree: cwd=repo, no -R except in merge_info. None when the binary cannot be run."""
     try:
         return subprocess.run(list(argv), cwd=repo, capture_output=True, text=True)
     except OSError as e:
@@ -372,30 +375,10 @@ def detect_forge(repo: str) -> str:
     return found[0] if found else ""
 
 
-def gitlab_username(repo: str) -> str:
-    for _ in range(3):
-        res = forge(repo, "glab", "api", "user")
-        if res is None:
-            continue
-        if res.returncode != 0:
-            sys.stderr.write(res.stderr or "")
-            continue
-        try:
-            name = json.loads(res.stdout).get("username")
-        except (json.JSONDecodeError, AttributeError):
-            name = None
-        if isinstance(name, str) and name:
-            return name
-    raise Stop("could not resolve the GitLab username after 3 tries (glab api user failed or returned no "
-               "username) — MR not created; re-run create")
-
-
 def view_fields(repo: str, kind: str, branch: str) -> dict | None:
     """The MR/PR view of <branch> (or an IID / PR number), normalized across forges; None when the call
     fails or answers no JSON object (its output relayed to stderr)."""
-    argv = (["glab", "mr", "view", branch, "-F", "json"] if kind == "gitlab"
-            else ["gh", "pr", "view", branch, "--json", "number,state,isDraft,baseRefName,headRefName,url"])
-    res = forge(repo, *argv)
+    res = forge(repo, *FORGES[kind].view_argv(branch))
     if res is None or res.returncode != 0:
         relay(res)
         return None
@@ -406,15 +389,9 @@ def view_fields(repo: str, kind: str, branch: str) -> dict | None:
     if not isinstance(data, dict):
         relay(res)
         return None
-    if kind == "gitlab":
-        keys = ("source_branch", "web_url", "target_branch", "iid", "state")
-        draft = data.get("draft") or data.get("work_in_progress")
-    else:
-        keys = ("headRefName", "url", "baseRefName", "number", "state")
-        draft = data.get("isDraft")
-    source, url, base, number, state = (data.get(k) for k in keys)
-    return {"source": source, "draft": draft is True, "url": url or "", "base": base or "",
-            "number": "" if number is None else str(number), "state": state or ""}
+    view = FORGES[kind].view_fields(data)
+    return {"source": view["source"], "draft": view["draft"] is True, "url": view["url"] or "", "base": view["base"] or "",
+            "number": "" if view["number"] is None else str(view["number"]), "state": view["state"] or ""}
 
 
 def view_mr(repo: str, kind: str, branch: str) -> dict | None:
@@ -469,18 +446,14 @@ def create(repo: str, branch: str, forge_arg: str) -> int:
         raise Stop(f"could not read the MR body ({body_file} missing: body did not run) — MR not created")
     kind = forge_arg or detect_forge(repo)
     if not kind:
-        raise Stop("could not detect the forge from origin (detect_remote stderr above) — re-run with --forge gitlab|github")
+        raise Stop("could not detect the forge from origin (detect_remote stderr above) — fix what it says, then re-run; "
+                   f"--forge {'|'.join(FORGES)} creates the MR anyway, but the follow-up stops at the same point")
     draft_file = tmp / "mr_draft"
     draft = draft_file.is_file() and draft_file.read_text().rstrip("\n") == "1"
-    flag = ["--draft"] if draft else []
-    if kind == "gitlab":
-        argv = ["glab", "mr", "create", "--title", title,
-                "--description", body_file.read_text(encoding="utf-8").rstrip("\n"),
-                "--assignee", gitlab_username(repo), "--source-branch", branch, "--squash-before-merge",
-                "--remove-source-branch", "--target-branch", target, *flag, "--yes"]
-    else:
-        argv = ["gh", "pr", "create", "--title", title, "--body-file", str(body_file), "--base", target,
-                "--head", branch, "--assignee", "@me", *flag]
+    try:
+        argv = FORGES[kind].create_argv(lambda *a: forge(repo, *a), title, body_file, branch, target, draft)
+    except ForgeError as e:
+        raise Stop(str(e))
     res = forge(repo, *argv)
     relay(res)
     if res is None or res.returncode != 0:
@@ -491,8 +464,7 @@ def create(repo: str, branch: str, forge_arg: str) -> int:
     if view is None:
         raise Stop(f"MR source_branch mismatch or no MR found for branch '{branch}' — do not hand the URL to the user", 5)
     if draft and not view["draft"]:
-        relay(forge(repo, *(["glab", "mr", "update", branch, "--draft"] if kind == "gitlab"
-                            else ["gh", "pr", "ready", branch, "--undo"])))
+        relay(forge(repo, *FORGES[kind].draft_argv(branch)))
         view = view_mr(repo, kind, branch)
         if view is None or not view["draft"]:
             raise Stop(f"Draft was requested but the MR for '{branch}' is still not a Draft after one mark-Draft "
@@ -514,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--target", default="")
             p.add_argument("--draft", default="", choices=["", "0", "1"])
         if name == "create":
-            p.add_argument("--forge", default="", choices=["", "gitlab", "github"])
+            p.add_argument("--forge", default="", choices=["", *FORGES])
     args = parser.parse_args(argv)
     try:
         repo, branch = resolve_repo(args.repo)

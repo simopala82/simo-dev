@@ -14,7 +14,7 @@ Forward-only, idempotent, opt-out, best-effort. The flow moves the ticket to `In
 
 ## Configuring the tracker
 
-Nothing above is JIRA-specific — `lib/tracker_config.py` maps a ticket-key prefix (`CUS`, `ACME`, whatever a project uses) to the commands and settings the flow uses for its tickets, listed below. Config lives at `~/.claude/simo-dev/tracker.json` (global per user, not versioned in this repo; override for tests only via `SIMO_DEV_TRACKER_CONFIG` or `--config`). A `*_cmd` value may write `{plugin_root}` for the installed plugin's folder (e.g. `python3 {plugin_root}/lib/<script>.py`), resolved each time the command runs: the form for a marketplace install, whose versioned cache path `set` refuses to store.
+`lib/tracker_config.py` maps a ticket-key prefix (`PROJ`, `ACME`, whatever a project uses) to the commands and settings the flow uses for its tickets, listed below. Config lives at `~/.claude/simo-dev/tracker.json` (global per user, not versioned in this repo; override for tests only via `SIMO_DEV_TRACKER_CONFIG` or `--config`). A `*_cmd` value may write `{plugin_root}` for the installed plugin's folder (e.g. `python3 {plugin_root}/lib/<script>.py`), resolved each time the command runs: the form for a marketplace install, whose versioned cache path `set` refuses to store.
 
 ```bash
 python3 lib/tracker_config.py get <PREFIX> <FIELD>
@@ -25,8 +25,26 @@ python3 lib/tracker_config.py ticket-line <KEY>
 
 `run --cwd <DIR>` runs the command in `<DIR>` (before `<PREFIX>`, like `--config`). A command that finds its repo from its working directory, such as one backed by the repo's own issues, writes to that repo, so the flow's comment, assign and transition calls always pass the checkout.
 
+**Built-in trackers.** The plugin ships the commands for two trackers. `type` names one and supplies the defaults of the fields below:
+
+```bash
+python3 lib/tracker_config.py set ACME type github-issues
+
+python3 lib/tracker_config.py set PROJ type jira
+python3 lib/tracker_config.py set PROJ url https://example.atlassian.net
+```
+
+- `github-issues` (`lib/trackers/github/`) — needs `gh`, logged in. `ACME-12` is issue 12 of the repo the command runs in. Covers fetch, comments, transitions (In Progress = label and assignee, then closed on merge), creation with sub-issues (skill `simo-dev:github-issues`) and the `Closes #N` line of the PR body.
+- `jira` (`lib/trackers/jira/`) — needs the `jira` CLI, logged in, plus an API token for the REST calls: `JIRA_API_TOKEN`, or the macOS keychain entry `jira-api-token`. The user is `JIRA_USER`, else what `jira me` prints. Covers fetch, assign, comments, transitions, acceptance criteria and links; no `create_skill` and no `supports_subtasks`, set your own. Its settings:
+  - `url` — the site. Unset → the server in the `jira` CLI's config, and no default `browse_url`.
+  - `states` — the workflow's states in forward order, for a project whose names the built-in list does not know (the script's error says so): a JSON array of arrays of synonyms, `In Progress` and `Done` included. The flow asks for `In Progress`, `CodeReview` and the `post_merge_state`: put each of those names in the group of the state it stands for, e.g. `[["To Do"], ["In Progress"], ["Peer check", "CodeReview"], ["Shipped", "Done", "Ready for Testing"]]`. `Done` marks where a sub-task counts as finished: once all of them are there, the parent is left for you to close.
+  - `blocked_field`, `blocked_reason_fields` — for a workflow that forbids moving a ticket while a field is set: that field's id, and a JSON array with the ids of the fields that hold the reason.
+
+A field set in the entry wins over the `type`'s default; an empty value switches the default off. Without `type` nothing is supplied: every field is yours to set, for any other tracker.
+
 Fields, one per prefix:
 
+- `type` — a built-in tracker (above).
 - `fetch_skill` — resolves a ticket's title/description/AC/status/links given its key (phase 2, when `scope_fetch_cmd` prints nothing).
 - `transition_cmd` — invoked with the ticket key and a target state to move it forward (see above). It may also receive trailing flags (`--leaf-only`, `--sync-parent`, `--clear-blocked`) and must accept any it has no concept for. Exit code 8 is reserved for "ticket left untouched because it is Blocked".
 - `create_skill` — creates a new ticket (phase 3, and sub-tasks in `skills/task-intake/lib/split.md`).
@@ -42,11 +60,11 @@ Fields, one per prefix:
 
 An unconfigured field is a silent no-op, never an error — a read-only tracker, or no tracker at all, both work out of the box. To disable tracker integration entirely for a repo or session: `DEV_FLOW_NO_TRACKER=1` or a `.claude/no-tracker` marker file.
 
-Example — wiring `CUS` to an existing `jira-cli` wrapper (illustrative; any command that accepts the same arguments works):
+Example — a tracker with no built-in type, wired to your own command (illustrative; any command that accepts the same arguments works):
 
 ```bash
-python3 lib/tracker_config.py set CUS transition_cmd "jira-cli transition"
-python3 lib/tracker_config.py set CUS post_merge_state "Ready for Testing"
+python3 lib/tracker_config.py set TEAM transition_cmd "my-tracker move"
+python3 lib/tracker_config.py set TEAM post_merge_state "Ready for Testing"
 ```
 
 ## Configuring per-repo settings
@@ -70,6 +88,25 @@ Example (illustrative):
 python3 lib/repo_config.py set git.example.com/team/app release_skill my-plugin:my-release
 ```
 
+## Configuring the forge host
+
+The flow opens and follows an MR/PR with `glab` or `gh`, picked from the host of `origin`. `github.com` and hosts named `gitlab.*` need no setup. Any other host, such as a self-hosted GitLab or a GitHub Enterprise Server, needs one entry in `~/.claude/simo-dev/forge.json` (global per user, not versioned; override for tests only via `SIMO_DEV_FORGE_CONFIG`), read and written by `lib/forge_config.py`:
+
+```bash
+python3 lib/forge_config.py set git.example.com type gitlab
+python3 lib/forge_config.py set code.example.com type github
+```
+
+- The host is the bare hostname of the web address: no scheme, port or path. With an SSH alias in `origin`, configure that web address, not the alias: `ssh -G` resolves it.
+- An entry wins over the built-in rules. Types: `gitlab`, `github`.
+- Log the CLI in to that host too: `glab auth login --hostname <host>` or `gh auth login --hostname <host>`.
+- An unknown host stops the flow with the command to run. A broken `forge.json` stops it too, for every repo.
+- Not covered: an HTTPS address on a port other than 443, and a server whose web hostname is neither in the `origin` URL nor what `ssh -G` gives. GitHub Issues as the tracker (`type: github-issues`) on a GitHub Enterprise Server: part of its `gh api` calls still go to `github.com`.
+
+### Adding a forge
+
+Each forge is one module in `lib/forges/`. It describes the forge (names, the arguments of each CLI call, how to read the answers) and runs nothing on its own: retries, stops and the check before a push are shared code. The list of what a module must have is the docstring of `lib/forges/__init__.py`; `lib/tests/test_forges.py` fails when something is missing, and when a shared script names a forge. A forge also needs a script that waits for its pipeline and one that prints the open review comments, with the exit codes of the existing ones (`lib/pipeline_poll_gitlab.py`, `lib/fetch_discussions.py`).
+
 ## Subagents
 
 - `simo-dev:code-reviewer` is dispatched by task-intake phase 7 and, on the user's request, by its plan-file critique (`skills/task-intake/lib/plan-file.md`). It has no `model:` pin, so it runs on the session's model. It pins `effort: high` in its frontmatter and denies `Edit`/`Write`/`NotebookEdit` (Bash stays). Per the subagent docs the pin overrides the session's effort, so it would also lower the reviewer under an `xhigh`/`max` session (per docs, not measured). The caller's rules (no edits until its findings arrive, since it may run in the background; verify each finding before applying it) live in the agent's own definition.
@@ -81,7 +118,7 @@ Each task is a stream of **flow events** (`lib/flow_telemetry.py`) in `~/.claude
 
 Writing the `outcome` attributes the task's tokens from its sessions' transcripts (main thread plus subagents, deduped by `message.id`, inside the task's time window; `lib/transcript_usage.py`), each record priced at its own model's list price. `flow_telemetry.py render` regenerates `~/.claude/state/dev-flow-journal.md` whole from every task file: the journal is a view, edit the events, never the file. Session and unfinished task files untouched for 90 days are pruned; finished tasks stay.
 
-**Dashboard.** `python3 lib/flow_dashboard.py [--out PATH] [--task TASK_ID] [--no-reconcile]` writes one self-contained HTML page to `~/.claude/state/dev-flow-dashboard.html`, or to `$SIMO_DEV_DASHBOARD` when set. Before a full build it runs `flow_telemetry.py reconcile`, which closes a task whose MR/PR was merged outside the flow (forge UI, an archived session) with an `outcome` dated at the merge.
+**Dashboard.** `python3 lib/flow_dashboard.py [--out PATH] [--task TASK_ID] [--no-reconcile]` writes one self-contained HTML page to `~/.claude/state/dev-flow-dashboard.html`, or to `$SIMO_DEV_DASHBOARD` when set. Before a full build it runs `flow_telemetry.py reconcile`, which closes a task whose MR/PR was merged outside the flow (forge UI, an archived session) with an `outcome` dated at the merge. Its Scheduled tab shows the token cost of the desktop app's scheduled-task runs, read from the app's session store and the runs' transcripts: per task the mean cost of a quiet run (one that sent no push notification) and the cost per day, and on a click the runs of a task, each with its model, outcome and cost; `python3 lib/scheduled_usage.py [--days N]` prints the per-task and per-day tables as text.
 
 ## In-scope improvements
 

@@ -56,7 +56,11 @@ Once installed, the skills themselves need:
 - **Python 3** — required, near-universal across skill bodies: almost every skill's `lib/*.py`
   helpers run through it.
 - **`glab` or `gh`** — one of the two, whichever matches the forge (GitLab or GitHub) your own
-  projects are on, not both.
+  projects are on, not both. A self-hosted GitLab or GitHub Enterprise whose hostname is not
+  `gitlab.*` needs one setting: [`docs/canonical-flow.md`](docs/canonical-flow.md), "Configuring the forge host".
+- **A tracker** — optional. Jira and GitHub Issues are built in, one `type` setting per ticket
+  prefix; any other tracker works through commands of your own. Setup:
+  [`docs/canonical-flow.md`](docs/canonical-flow.md), "Configuring the tracker".
 
 ### After installing: rules that belong in your own CLAUDE.md
 
@@ -93,7 +97,7 @@ only when the skill runs.
   directly as a Claude Code marketplace (see Installation → Install from GitHub above)
 - `docs/canonical-flow.md` — full operational detail (see above)
 - `hooks/` — hooks wired from your own `settings.json`: skill-invocation logger that also writes the task's flow events, idle-reuse warning
-- `lib/` — shared Python helpers used across skills (issue-tracker transitions, repo identity, MR presentation, etc.), plus `lib/flow_dashboard.py` (see [Monitoring](#monitoring))
+- `lib/` — shared Python helpers used across skills (tracker config, repo identity, MR presentation, etc.), the built-in trackers' scripts (`lib/trackers/`), one module per git forge (`lib/forges/`), plus `lib/flow_dashboard.py` (see [Monitoring](#monitoring))
 - `skills/*/SKILL.md` — one directory per skill (see reference table below)
 
 To modify this plugin's source and have Claude Code pick up the change, bump the version in
@@ -147,10 +151,11 @@ journal and the dashboard. Its unattended mode came back as `autorun-task-intake
 - **`grill-me`** — one-question-per-turn interview to resolve open decisions or produce an approved design spec; reached explicitly or from the direction gate.
 - **`spawn-task`** — writes a session brief (task, files/area, done) and starts the session.
 - **`debug`** — root cause first, fix second, for a bug or failing test whose cause is not known yet.
+- **`github-issues`** — creates GitHub issues (and sub-issues) as tickets, for a prefix whose tracker is GitHub Issues.
 
 ## Monitoring
 
-`lib/flow_dashboard.py` builds a local HTML page of your tasks: the status of each (running, stale, archived, done, or untracked for skills run outside a task), its timeline (steps, subagents, gates, time spent waiting for you) and the tokens and estimated cost of every step. Use it to see where a task stands, or what an unattended run did while you were away.
+`lib/flow_dashboard.py` builds a local HTML page of your tasks: the status of each (running, stale, archived, done, or untracked for skills run outside a task), its timeline (steps, subagents, gates, time spent waiting for you) and the tokens, model and estimated cost of every step and subagent. Use it to see where a task stands, or what an unattended run did while you were away. Its Scheduled tab shows what the desktop app's scheduled tasks cost: per task, a run that found nothing to report and the total per day; click a task for its runs.
 
 ![simo-dev flow dashboard, Tasks view (demo data)](docs/images/dashboard.png)
 
@@ -172,6 +177,7 @@ It shows only this machine's tasks. The open page reloads every 5 minutes, so ru
 | `spawn-task` | Writes a session brief (task, files/area, done) and the minimal `start_session` fields, then starts it | "spawn this" |
 | `guide` | Short pointer to the flow and its reference docs | On demand |
 | `debug` | Root-cause investigation before any fix | A bug or failing test with no known cause |
+| `github-issues` | Creates GitHub issues as tickets, sub-issues included | The flow, for a prefix of type `github-issues`, or on request |
 
 Bundled agent: `code-reviewer`, used by task-intake phase 7 and, on request, to critique a plan file. It runs on the session's model.
 

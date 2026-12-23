@@ -129,6 +129,7 @@ class Repo:
                    HOME=str(tmp / "home"), PATH=f"{bindir}:{os.environ['PATH']}",
                    STUB_LOG=str(self.log), STUB_DIR=str(self.stubs),
                    SIMO_DEV_TRACKER_CONFIG=str(tmp / "tracker.json"),
+                   SIMO_DEV_FORGE_CONFIG=str(tmp / "forge.json"),
                    SIMO_DEV_TELEMETRY_DIR=str(tmp / "telemetry"),
                    DEV_FLOW_NO_TRACKER="1", DETECT_REMOTE_URL=FORGES["gitlab"])
         self.env = env

@@ -2,15 +2,19 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-r"""MR follow-up helpers of simo-dev:task-intake phase 9: detect the MR/PR, push a fix round.
+r"""MR follow-up and merge helpers of simo-dev:task-intake phases 9-10.
 
   mr_followup.py detect --repo W [--number N]
   mr_followup.py push   --repo W --forge gitlab|github --iteration N
+  mr_followup.py pipeline|comments|merge-info --repo W --number N
 
-Stdout is `key: value` lines only (`note:`, `warning:`, `ahead:`, `drops:`, `candidate:` repeat);
+What differs between forges (CLI calls, field names, messages) is in lib/forges/.
+
+Stdout is `key: value` lines only (`note:`, `warning:`, `ahead:`, `drops:`, `candidate:` repeat), except pipeline and comments;
 sibling scripts' and forge CLIs' stderr passes through. --repo: as lib/mr_create.py (an absolute
 worktree toplevel on a branch, else STOP before git or the forge is asked). Shared with that script:
-repo/branch resolution, forge detection, the MR/PR view and the CodeReview transition. Every glab/gh call runs with cwd=W and no -R (mr_create.py docstring).
+repo/branch resolution, forge detection, the MR/PR view and the CodeReview transition. Every glab/gh call runs with cwd=W and no -R (mr_create.py docstring), except in
+merge-info, whose printed command must work from any directory.
 
 detect  rc 0 done; 1 STOP; 2 bad args (also python's rc when the plugin root was unbound and this
         file cannot be opened: re-issue the block); 3 ASK; 4 STOP: no MR/PR (nothing to follow up).
@@ -51,16 +55,27 @@ push  rc 0 pushed; 1 STOP MR/PR not open; 2 STOP the guard never ran or never an
   `pushed:`, then flow_telemetry.py event --type retry iteration=N (`retry:`, failure warns); rc 1
   -> rc 1, nothing pushed (pushing after a mid-session merge recreates the deleted branch as an
   orphan, incident 2026-07-17); any other rc -> rc 3. A rejected push -> rc 4: fetch, rebase, retry.
+
+--number N below is the IID / PR number detect printed as `iid:` or `pr:`; an unknown forge STOPs, rc 1.
+
+pipeline    runs the forge's poll script (`pipeline_argv`) and exits with its rc; the rcs are the same on every
+            forge, see lib/pipeline_poll_gitlab.py. Run it in the background, never piped.
+comments    runs the forge's open review comments script (`comments_argv`) and exits with its rc.
+merge-info  reads the MR/PR and merges nothing; one whose source branch is not <branch> STOPs. `url:`, `state: open|merged|closed` (else the forge's own word), `sha:` the
+            head, `pipeline:` its status (`none` = no pipeline; GitHub: open only), `merge_sha:` once merged, `note:` lines, and only when open
+            `run:`, the merge command. It is pinned to `sha:`: a push after this read makes the forge refuse it.
+            The caller runs it, so the merge stays a command of its own, visible to permission checks. rc 1 STOP: no answer.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 
 import mr_create as mc
-from mr_create import Stop, put
+from mr_create import FORGES, ForgeError, Stop, put
 
 LIB = mc.LIB
 
@@ -88,62 +103,69 @@ def numeric_branch(branch: str) -> None:
                    "would answer about an unrelated MR/PR — rename the branch")
 
 
-def first_view(repo: str, kind: str, branch: str, ref: str, slug: str, noun: str, tool: str):
+def first_view(repo: str, kind: str, branch: str, ref: str, slug: str):
+    f = FORGES[kind]
+    noun = f.NOUN
     view = mc.view_fields(repo, kind, ref)
     if view is not None:
         return view, None
-    verdict = guard_state(repo, ref, tool)
+    verdict = guard_state(repo, ref, kind)
     how, rc, state = verdict
     if how == "answer" and rc == 3 and ref != branch:
         raise Stop(f"{noun} {ref} not found on `{slug}` — the picked number is wrong; ask again")
     if how == "answer" and rc == 3:
-        create = "glab mr create" if kind == "gitlab" else "gh pr create"
-        raise Stop(f"No {noun} for branch `{branch}` on `{slug}`. To open one: `{create}`, then re-invoke this skill.", 4)
+        raise Stop(f"No {noun} for branch `{branch}` on `{slug}`. To open one: `{f.CREATE_HINT}`, then re-invoke this skill.", 4)
     if how != "answer" or rc not in (0, 1):
         why = {"missing": f"guard unreachable at {state}", "silent": f"rc {rc}, no output: the helper never answered"}
         raise Stop(f"{noun} state NOT verified for '{branch}' — {why.get(how, f'rc {rc}, reported {state!r}')}; "
                    "the view failed too (stderr above), so nothing was established")
     view = mc.view_fields(repo, kind, ref)
     if view is None:
-        raise Stop(f"{tool} {'mr' if kind == 'gitlab' else 'pr'} view failed twice for '{branch}' (stderr above) "
+        raise Stop(f"{' '.join(f.view_argv(ref)[:3])} failed twice for '{branch}' (stderr above) "
                    f"while the {noun} exists — re-invoke once the forge answers")
-    put("note", f"the first {tool} view call failed and was retried once (the state check reached the {noun})")
+    put("note", f"the first {f.CLI} view call failed and was retried once (the state check reached the {noun})")
     return view, verdict
 
 
-def gitlab_open(repo: str, branch: str, ref: str, iid: str, verdict) -> str:
-    how, rc, state = verdict or guard_state(repo, ref, "glab")
+def open_by_guard(repo: str, kind: str, branch: str, ref: str, number: str, verdict) -> str:
+    f = FORGES[kind]
+    noun = f.NOUN
+    how, rc, state = verdict or guard_state(repo, ref, kind)
     if how == "missing":
-        put("warning", f"MR state NOT verified — guard unreachable at {state}. State unknown: restart the session.")
+        put("warning", f"{noun} state NOT verified — guard unreachable at {state}. State unknown: restart the session.")
     elif how == "silent":
-        put("warning", f"MR state NOT verified for '{branch}' — rc {rc}, no output: the helper never answered.")
+        put("warning", f"{noun} state NOT verified for '{branch}' — rc {rc}, no output: the helper never answered.")
     elif rc == 0:
         return "yes"
     elif rc == 1:
-        put("warning", f"MR !{iid} for branch '{branch}' is in state '{state}' (expected 'opened').")
+        put("warning", f"{noun} {f.MARK}{number} for branch '{branch}' is in state '{state}' (expected '{f.OPEN_STATE}').")
         return "no"
     elif rc == 3:
-        put("warning", f"no MR found for branch '{branch}' by the state check — nothing to follow up on yet.")
+        put("warning", f"no {noun} found for branch '{branch}' by the state check — nothing to follow up on yet.")
     else:
-        put("warning", f"MR state NOT verified for '{branch}' — rc {rc}, reported '{state}'.")
+        put("warning", f"{noun} state NOT verified for '{branch}' — rc {rc}, reported '{state}'.")
     return "unknown"
 
 
-def one_open_pr(repo: str, branch: str) -> None:
-    res = mc.forge(repo, "gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,url,isCrossRepository")
+def one_open(repo: str, kind: str, branch: str) -> None:
+    f = FORGES[kind]
+    argv = f.open_list_argv(branch)
+    if argv is None:
+        return
+    res = mc.forge(repo, *argv)
     try:
         prs = json.loads(res.stdout) if res is not None and res.returncode == 0 else None
     except json.JSONDecodeError:
         prs = None
     if not isinstance(prs, list):
         mc.relay(res)
-        put("warning", "gh pr list failed — could not check for a second open PR on this head (continuing)")
+        put("warning", f"{' '.join(argv[:3])} failed — could not check for a second open {f.NOUN} on this head (continuing)")
         return
-    prs = [pr for pr in prs if isinstance(pr, dict) and pr.get("isCrossRepository") is not True]
+    prs = f.open_list(prs)
     if len(prs) > 1:
-        for pr in prs:
-            put("candidate", f"#{pr.get('number')} {pr.get('url')}")
-        raise Ask(f"{len(prs)} open PRs for '{branch}' — ask which one to follow, then re-run detect with --number <its number>")
+        for number, url in prs:
+            put("candidate", f"{f.MARK}{number} {url}")
+        raise Ask(f"{len(prs)} open {f.NOUN}s for '{branch}' — ask which one to follow, then re-run detect with --number <its number>")
 
 
 def stack(repo: str, base: str) -> None:
@@ -168,44 +190,48 @@ def stack(repo: str, base: str) -> None:
     put("stack", "ok")
 
 
-def detect(repo: str, branch: str, number: str) -> int:
+def remote(repo: str) -> tuple[str, str, str]:
     found = mc.detect_remote(repo)
     if not found:
         raise Stop("could not detect the forge from origin (detect_remote stderr above)")
-    kind, slug, api_host = found
+    return found
+
+
+def detect(repo: str, branch: str, number: str) -> int:
+    kind, slug, api_host = remote(repo)
     put("forge", kind)
     put("slug", slug)
     put("api_host", api_host)
     put("branch", branch)
-    noun, tool = ("MR", "glab") if kind == "gitlab" else ("PR", "gh")
+    f = FORGES[kind]
+    noun, mark = f.NOUN, f.MARK
     numeric_branch(branch)
     ref = number or branch
-    view, verdict = first_view(repo, kind, branch, ref, slug, noun, tool)
-    mark = "!" if kind == "gitlab" else "#"
+    view, verdict = first_view(repo, kind, branch, ref, slug)
     if number and view["source"] != branch:
         raise Stop(f"{noun} {mark}{number}'s source branch is '{view['source']}', not the local branch '{branch}' — "
                    f"this worktree cannot push to it: follow it from a checkout of '{view['source']}'")
     if number:
         put("note", f"following {noun} {mark}{number} as picked; no second-PR check")
     elif view["source"] != branch:
-        raise Ask(f"{tool} resolved {noun} {mark}{view['number']} with source branch '{view['source']}', not "
+        raise Ask(f"{f.CLI} resolved {noun} {mark}{view['number']} with source branch '{view['source']}', not "
                   f"'{branch}' — ask which {noun} to follow; only one whose source branch is '{branch}' can be "
                   "followed from here: re-run detect with --number <it>")
-    if kind == "github" and not number:
-        one_open_pr(repo, branch)
+    if not number:
+        one_open(repo, kind, branch)
     if not view["base"]:
         raise Stop(f"the {noun} view of '{branch}' carries no target branch — cannot follow up")
     put("base", view["base"])
-    put("iid" if kind == "gitlab" else "pr", view["number"])
+    put(f.NUMBER_KEY, view["number"])
     put("url", view["url"])
     put("draft", "yes" if view["draft"] else "no")
     put("state", view["state"])
-    if kind == "gitlab":
-        is_open = gitlab_open(repo, branch, ref, view["number"], verdict)
-    elif view["state"].upper() == "OPEN":
+    if f.STATE_FROM_GUARD:
+        is_open = open_by_guard(repo, kind, branch, ref, view["number"], verdict)
+    elif view["state"].upper() == f.OPEN_STATE.upper():
         is_open = "yes"
     else:
-        put("warning", f"PR #{view['number']} for branch '{branch}' is in state '{view['state']}' (expected 'OPEN').")
+        put("warning", f"{noun} {mark}{view['number']} for branch '{branch}' is in state '{view['state']}' (expected '{f.OPEN_STATE}').")
         is_open = "no"
     put("open", is_open)
     mc.codereview(mc.sib("derive_ticket_key.py", branch, "--cwd", repo).stdout.strip(), repo)
@@ -250,23 +276,54 @@ def push(repo: str, branch: str, forge: str, iteration: int) -> int:
     return 0
 
 
+def merge_info(repo: str, branch: str, number: str) -> int:
+    kind, slug, api_host = remote(repo)
+    f = FORGES[kind]
+    try:
+        info = f.merge_info(lambda *argv: mc.forge(repo, *argv), slug, number, api_host)
+    except ForgeError as e:
+        raise Stop(f"{f.NOUN} {f.MARK}{number} not read: {e}")
+    if info["source"] != branch:
+        raise Stop(f"{f.NOUN} {f.MARK}{number}'s source branch is '{info['source']}', not '{branch}' — wrong number, or wrong worktree")
+    if info["state"] == "open" and not info["sha"]:
+        raise Stop(f"{f.NOUN} {f.MARK}{number} is open but the forge gave no head SHA to pin the merge to")
+    for key in ("url", "state", "sha", "pipeline", "merge_sha"):
+        if info[key]:
+            put(key, info[key])
+    for note in info["notes"]:
+        put("note", note)
+    if info["run"]:
+        put("run", shlex.join(info["run"]))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("detect", "push"):
+    for name in ("detect", "push", "pipeline", "comments", "merge-info"):
         p = sub.add_parser(name)
         p.add_argument("--repo", required=True)
-        if name == "detect":
-            p.add_argument("--number", type=int)
-        if name == "push":
-            p.add_argument("--forge", required=True, choices=["gitlab", "github"])
+        if name != "push":
+            p.add_argument("--number", type=int, required=name != "detect")
+        else:
+            p.add_argument("--forge", required=True, choices=[*FORGES])
             p.add_argument("--iteration", required=True, type=int)
     args = parser.parse_args(argv)
     try:
         repo, branch = mc.resolve_repo(args.repo)
         if args.cmd == "detect":
             return detect(repo, branch, "" if args.number is None else str(args.number))
-        return push(repo, branch, args.forge, args.iteration)
+        if args.cmd == "push":
+            return push(repo, branch, args.forge, args.iteration)
+        number = str(args.number)
+        if args.cmd == "merge-info":
+            return merge_info(repo, branch, number)
+        kind, slug, api_host = remote(repo)
+        if args.cmd == "pipeline":
+            script = FORGES[kind].pipeline_argv(repo, branch, number)
+        else:
+            script = FORGES[kind].comments_argv(slug, number, api_host)
+        return mc.sib(*script, out=sys.stdout).returncode
     except Stop as stop:
         put(getattr(stop, "key", "STOP"), stop.reason)
         return stop.rc

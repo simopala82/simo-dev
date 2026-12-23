@@ -122,6 +122,7 @@ class Repo:
                    HOME=str(tmp / "home"), PATH=f"{bindir}:{os.environ['PATH']}",
                    STUB_LOG=str(self.log), STUB_DIR=str(self.stubs),
                    SIMO_DEV_TRACKER_CONFIG=str(tmp / "tracker.json"),
+                   SIMO_DEV_FORGE_CONFIG=str(tmp / "forge.json"),
                    SIMO_DEV_TELEMETRY_DIR=str(tmp / "telemetry"),
                    DEV_FLOW_NO_TRACKER="1", DETECT_REMOTE_URL=FORGES["gitlab"])
         self.env = env
@@ -630,3 +631,80 @@ def test_rejected_push_is_its_own_code(repo):
     assert out["STOP"].startswith("git push rejected")
     assert "retry" not in out
     assert "rejected" in proc.stderr or "fetch first" in proc.stderr or "non-fast-forward" in proc.stderr
+
+
+# --- pipeline, comments, merge-info -------------------------------------------------------------
+
+DELEGATES = {("pipeline", "gitlab"): ("pipeline_poll_gitlab.py", "{w} {b}"), ("pipeline", "github"): ("pipeline_poll_github.py", "7 {w}"),
+             ("comments", "gitlab"): ("fetch_discussions.py", "g/r 7 gitlab.example.com"), ("comments", "github"): ("fetch_pr_threads.py", "o/r 7 github.com")}
+
+
+@pytest.mark.parametrize("cmd, forge", DELEGATES)
+@pytest.mark.parametrize("code", [0, 2, 5])
+def test_pipeline_and_comments_pass_output_and_rc_through(repo, tmp_path, cmd, forge, code):
+    script, args = DELEGATES[cmd, forge]
+    log = tmp_path / "argv.log"
+    repo.use(forge)
+    repo.stub_lib(script, py_stub(code, out="## not a key-value line\n", err="why\n", log=log))
+    proc = subprocess.run([sys.executable, str(repo.script), cmd, "--repo", str(repo.work), "--number", "7"],
+                          capture_output=True, text=True, env=repo.env)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (code, "## not a key-value line\n", "why\n")
+    assert log.read_text().strip() == args.format(w=repo.work, b=repo.branch)
+    assert repo.calls() == []
+
+
+@pytest.mark.parametrize("cmd", ["pipeline", "comments", "merge-info"])
+def test_number_is_required_and_an_unknown_forge_stops(repo, cmd):
+    proc = subprocess.run([sys.executable, str(SCRIPT), cmd, "--repo", str(repo.work)], capture_output=True, text=True, env=repo.env)
+    assert proc.returncode == 2
+    repo.env["DETECT_REMOTE_URL"] = "git@bitbucket.org:o/r.git"
+    rc, out, _ = repo.run(cmd, "--number", "7")
+    assert rc == 1 and out["STOP"].startswith("could not detect the forge") and repo.calls() == []
+
+
+def json_cli(repo, name, body):
+    body = body.replace("BRANCH", repo.branch)
+    write_exe(repo.tmp / "bin" / name, '#!/bin/sh\n{ printf ' + name + '; printf \' [%s]\' "$@"; echo; } >> "$STUB_LOG"\n' + body)
+
+
+def test_merge_info_prints_the_gitlab_merge_and_runs_nothing(repo):
+    json_cli(repo, "glab", """echo '{"state": "opened", "source_branch": "BRANCH", "web_url": "https://x/7", "sha": "abc", "head_pipeline": {"status": "success"}, "squash": true}'\n""")
+    rc, out, _ = repo.run("merge-info", "--number", "7")
+    assert rc == 0
+    assert (out["state"], out["sha"], out["pipeline"]) == ("open", "abc", "success") and "merge_sha" not in out
+    assert out["url"] == "https://x/7"
+    assert shlex.split(out["run"]) == ["glab", "api", "--hostname", "gitlab.example.com", "-X", "PUT",
+                                       "projects/g%2Fr/merge_requests/7/merge", "-f", "sha=abc", "-F", "squash=true"]
+    assert [c for c in repo.calls() if "PUT" in c] == [] and len(repo.calls()) == 1
+
+
+def test_merge_info_prints_the_github_merge_and_runs_nothing(repo):
+    repo.use("github")
+    json_cli(repo, "gh", """case "$1" in
+repo) echo '{"squashMergeAllowed": true}';;
+*) echo '{"state": "OPEN", "headRefName": "BRANCH", "url": "https://x/7", "headRefOid": "abc", "statusCheckRollup": [], "mergeCommit": null}';;
+esac
+""")
+    rc, out, _ = repo.run("merge-info", "--number", "7")
+    assert rc == 0 and out["pipeline"] == "none" and len(out["note"]) == 1
+    assert out["run"] == "gh pr merge 7 -R github.com/o/r --match-head-commit abc --delete-branch --squash"
+    assert not any("[merge]" in c for c in repo.calls())
+
+
+def test_merge_info_of_a_merged_mr_has_no_run_line(repo):
+    json_cli(repo, "glab", """echo '{"state": "merged", "source_branch": "BRANCH", "web_url": "https://x/7", "sha": "abc", "merge_commit_sha": "m1"}'\n""")
+    rc, out, _ = repo.run("merge-info", "--number", "7")
+    assert rc == 0 and (out["state"], out["merge_sha"]) == ("merged", "m1") and "run" not in out
+
+
+@pytest.mark.parametrize("body, why", [("echo 'HTTP 502' >&2; exit 1\n", "HTTP 502"), ("""echo '{"state": "opened", "source_branch": "BRANCH"}'\n""", "no head SHA")])
+def test_merge_info_without_an_answer_stops(repo, body, why):
+    json_cli(repo, "glab", body)
+    rc, out, _ = repo.run("merge-info", "--number", "7")
+    assert rc == 1 and why in out["STOP"] and "run" not in out
+
+
+def test_merge_info_of_another_branchs_mr_stops(repo):
+    json_cli(repo, "glab", """echo '{"state": "opened", "sha": "abc", "source_branch": "zz"}'\n""")
+    rc, out, _ = repo.run("merge-info", "--number", "8")
+    assert rc == 1 and "source branch is 'zz'" in out["STOP"] and "run" not in out

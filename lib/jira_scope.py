@@ -15,7 +15,9 @@ The actual ticket-view fetch is delegated to tracker_config.py's
 scope_fetch_cmd for the key's prefix (contract: `<CMD> <key> <comments>` ->
 plain text on stdout). This module owns only the generic parts: the char
 cap, the .claude/no-tracker marker check, and ANSI-stripping. The JIRA-CLI
--specific adapter lives in jira_scope_fetch.py.
+-specific adapter lives in trackers/jira/jira_scope_fetch.py. The adapter runs in
+--repo-root when given: one that resolves its repo from the working directory
+(GitHub Issues) must read the target repo's issue, not the caller's.
 
 DEV_REVIEW_JIRA_TIMEOUT overrides the subprocess timeout (seconds, default 15).
 """
@@ -57,7 +59,7 @@ def fetch(mode, key, repo_root, comments):
     n = "0" if mode == "light" else str(comments)
     try:
         argv = command_argv(cmd) + [key, n]
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=_timeout())
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=_timeout(), cwd=repo_root or None)
     except (subprocess.TimeoutExpired, OSError, ValueError):
         return ""
     if proc.returncode != 0:

@@ -661,7 +661,7 @@ def test_sections_collapse_and_details_are_visible_without_hover(env):
     assert not page[t1:page.index(">", t1)].endswith(" open")
     assert 'class="legend"' in page and 'width="100%"' in page and 'width="960"' not in page
     assert '<i class="sw s0">' in page and ".sw.s0{background:var(--step0)}" in page
-    assert "simo-dev:code-reviewer · review · 2m</li>" in page  # subagent listed in clear
+    assert "simo-dev:code-reviewer · sonnet-5 · review · 2m</li>" in page  # subagent listed in clear
     assert "gate · review_exit=clean</li>" in page
     assert "Estimated cost per task" not in page and 'class="cards"' in page
 
@@ -697,6 +697,20 @@ def test_a_single_session_task_has_no_nested_rows(env):
     _events("T1", TASK_ROWS)
     models = fd.build(ft.telemetry_dir())
     assert len(models[0]["sessions"]) == 1 and 'class="sess"' not in fd.overview(models)
+
+
+def test_the_repo_select_lists_every_repo_with_its_count_and_tags_each_row():
+    models = [_model("T1", "a", 10, "2026-01-05T10:00:00Z"), _model("T2", "b", 20, "2026-01-05T11:00:00Z"),
+              _model("T3", "c", 30, "2026-01-05T12:00:00Z")]
+    models[1]["repo"], models[2]["repo"] = "other-repo", ""
+    html_ = fd.overview(models)
+    assert ('<select id="repo" hidden><option value="all">all repos</option>'
+            '<option value="example-repo">example-repo (1)</option><option value="other-repo">other-repo (1)</option>'
+            '<option value="">n/a (1)</option></select>') in html_
+    assert html_.count('data-repo="example-repo"') == 1 and html_.count('data-repo=""') == 1
+    assert "(rp.value==='all'||el.dataset.repo===rp.value)" in fd.SCRIPT
+    assert "rp:rp.value" in fd.SCRIPT and "set(rp,saved.rp,'all')" in fd.SCRIPT
+    assert "el.selectedIndex<0)el.value=d" in fd.SCRIPT  # a saved "" (n/a) whose option is gone falls back to all
 
 
 def test_the_median_card_and_newest_first_is_by_time():
@@ -1050,13 +1064,13 @@ def test_the_task_section_opens_as_a_side_panel_without_moving_the_page(env):
     assert "document.body.classList.add('js')" in fd.SCRIPT
     assert "scrollIntoView" not in fd.SCRIPT and "location.hash=id" not in fd.SCRIPT  # no jump to the section
     assert "history.replaceState(null,'',location.pathname+location.search+(id?'#'+id:''))" in fd.SCRIPT
-    assert "e.key==='Escape'&&cur&&view==='view-tasks'" in fd.SCRIPT  # Esc only closes a panel on screen
+    assert "e.key==='Escape'&&panelOn()" in fd.SCRIPT and "===view" in fd.SCRIPT.split("function panelOn()", 1)[1].split("}", 1)[0]  # Esc only closes a panel on screen
     assert "e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button" in fd.SCRIPT  # a modified click keeps the browser's action
     assert "new ResizeObserver(hh)" in fd.SCRIPT
     assert fd.SCRIPT.index("nav.hidden=false") < fd.SCRIPT.rindex("hh();")  # the header height after the tabs show
     assert "py:cur&&" in fd.SCRIPT and "sp.scrollTop=+saved.py" in fd.SCRIPT  # the reload keeps the panel's scroll
     assert "cur=saved.cur&&document.getElementById(saved.cur)" in fd.SCRIPT  # a task gone since the reload opens nothing
-    assert fd.SCRIPT.index("if(!f||!g||!st||!tb||!chips)return;") < fd.SCRIPT.index("classList.add('js')")
+    assert fd.SCRIPT.index("if(!f||!g||!st||!tb||!chips||!rp)return;") < fd.SCRIPT.index("classList.add('js')")
 
 
 def _orphan(session, ts, skill="simo-dev:commit"):
@@ -1131,7 +1145,7 @@ def _step(skill, start, minutes, out_tokens, agents=None):
     tokens = {**fd._zero(), "output_tokens": out_tokens}
     split = tu.estimate(tokens)
     return {"skill": skill, "start": t0, "end": t0 + timedelta(minutes=minutes), "tokens": tokens, "cost_split": split,
-            "cost": tu.dollars(split), "agents": {}, "agent_costs": agents or {}}
+            "cost": tu.dollars(split), "agents": {}, "agent_costs": agents or {}, "models": [], "agent_models": {}}
 
 
 def test_step_totals_sum_every_task_by_skill_costliest_first():
@@ -1180,13 +1194,15 @@ def test_the_page_is_split_into_views_with_tabs(env):
     assert fd.main(["--out", str(out)]) == 0
     page = out.read_text(encoding="utf-8")
     assert ('<nav class="tabs" hidden><a href="#view-overview">Overview</a><a href="#view-charts">Charts</a>'
-            '<a href="#view-tasks">Tasks (1 + 3 untracked)</a><select id="period"') in page
-    overview, charts, tasks = (page.index(f'<section class="view" id="view-{k}">') for k in ("overview", "charts", "tasks"))
+            '<a href="#view-tasks">Tasks (1 + 3 untracked)</a><a href="#view-scheduled">Scheduled</a><select id="period"') in page
+    overview, charts, tasks, sched = (page.index(f'<section class="view" id="view-{k}">')
+                                      for k in ("overview", "charts", "tasks", "scheduled"))
     # the summary cards sit under the header, on every tab
     assert page.index("</header>") < page.index('<div class="period strip" data-days="0">') < page.index('class="cards"') < overview
     assert overview < page.index('<div class="period" data-days="0">') < page.index("Cost by step") < charts
     assert charts < page.index('<div class="charts" data-days="0">') < tasks
-    assert tasks < page.index('<table id="overview">') < page.index('id="task-T1"')
+    assert tasks < page.index('<table id="overview">') < page.index('id="task-T1"') < sched
+    assert sched < page.index('<div class="sched" data-days="0">') and "no scheduled run in the period" in page[sched:]
     assert "view-outside" not in page and "Out-of-task" not in page
     assert '<section class="view" id="view-overview" hidden' not in page  # complete without the script
     assert "function show(id)" in fd.SCRIPT and "view:view" in fd.SCRIPT  # the auto-refresh keeps the tab
@@ -1371,7 +1387,7 @@ def test_one_period_select_drives_every_view():
     now = fd._ts("2026-03-01T00:00:00Z")
     old = _model("T1", "old task", 1000, "2026-01-05T10:00:00Z")
     recent = _model("T2", "recent task", 3000, "2026-02-25T10:00:00Z")
-    old["steps"] = [{"skill": "simo-dev:old-step", "start": old["start"], "end": old["end"], "tokens": old["total"],
+    old["steps"] = [{"skill": "simo-dev:old-step", "models": [], "start": old["start"], "end": old["end"], "tokens": old["total"],
                      "cost_split": old["cost_split"], "cost": old["cost"]}]
     page = fd._views([old, recent], "", now)
     select = page.split('<select id="period"', 1)[1].split("</select>", 1)[0]
@@ -1414,3 +1430,133 @@ def test_orphans_skip_the_lite_intake_line_written_before_start(env):
     tasks = fd.load_tasks(directory)
     # a full intake line is absorbed only by a full intake start, a lite one only by a lite start
     assert [o["skill"] for o in fd.load_orphans(directory, tasks)] == ["simo-dev:task-intake"]
+
+
+def _sched_run(task, start, outcome, cost, tokens=1000, unpriced=(), **fields):
+    t = fd._ts(start)
+    return {"task": task, "start": t, "day": t.date().isoformat(), "outcome": outcome, "cost": cost,
+            "end": t + timedelta(minutes=2), "models": ["claude-opus-5-5"], "agents": [], "summary": "", "error": "", **fields,
+            "tokens": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": tokens, "output_tokens": 0},
+            "unpriced": list(unpriced)}
+
+
+def test_the_scheduled_view_shows_the_quiet_run_cost_and_the_daily_total_per_task():
+    now = fd._ts("2026-03-04T00:00:00Z")
+    runs = [_sched_run("inbox-check", "2026-03-02T09:00:00Z", "quiet", 0.4, 300_000),
+            _sched_run("inbox-check", "2026-03-02T10:00:00Z", "quiet", 0.6, 500_000),
+            _sched_run("inbox-check", "2026-03-02T11:00:00Z", "notified", 1.0),
+            _sched_run("alert-watch", "2026-01-10T11:00:00Z", "quiet", 0.3)]
+    html_ = fd.scheduled(runs, [], now)
+    panes = dict(part.split('"', 1) for part in html_.split('<div class="sched" data-days="')[1:])
+    assert list(panes) == [str(d) for d in fd.PERIODS]
+    row = panes["0"].split('<a href="#sched-inbox-check">inbox-check</a></td>', 1)[1].split("</tr>", 1)[0]
+    assert row == "<td>opus-5-5</td><td>3</td><td>2</td><td>$0.50</td><td>400.0k</td><td>$1.00</td><td>$2.00</td><td>1</td><td>$2.00</td>"
+    assert f"last {max(fd.PERIODS)} days" in html_  # the any-time pane is bounded by the collection window
+    assert "<th>day (UTC)</th><th>total</th><th>inbox-check</th><th>alert-watch</th>" in panes["0"]
+    assert '<tr><td>2026-03-02</td><td>$2.00</td><td title="3 run(s), 2 quiet">$2.00</td><td>—</td></tr>' in panes["0"]
+    assert "alert-watch" in panes["90"] and "alert-watch" not in panes["7"] and "inbox-check" in panes["7"]
+    assert "no scheduled run in the period" in panes["1"]
+    assert "div.sched[data-days]" in fd.SCRIPT  # the period select drives this view too
+
+
+def test_the_scheduled_view_marks_estimates_and_names_skipped_files():
+    now = fd._ts("2026-03-03T00:00:00Z")
+    runs = [_sched_run("inbox-check", "2026-03-02T09:00:00Z", "quiet", 0.4, unpriced=["claude-x"])]
+    html_ = fd.scheduled(runs, [("/store/a/b/local_x.json", "no cliSessionId")], now)
+    assert "≈$0.40" in html_
+    assert "1 scheduled session file(s) skipped (unexpected format): local_x.json: no cliSessionId" in html_
+
+
+def test_the_scheduled_daily_table_keeps_the_newest_days():
+    now = fd._ts("2026-03-03T00:00:00Z")
+    runs = [_sched_run("inbox-check", f"2026-02-{d:02d}T09:00:00Z", "quiet", 0.1) for d in range(1, 29)]
+    runs += [_sched_run("inbox-check", f"2026-03-0{d}T09:00:00Z", "quiet", 0.1) for d in range(1, 6)]
+    body = fd.scheduled_tables(runs)
+    assert f"the newest {fd.SCHED_DAYS} of 33 days with runs" in body
+    assert "<td>2026-03-05</td>" in body and "<td>2026-02-03</td>" in body and "<td>2026-02-02</td>" not in body
+
+
+def test_the_dashboard_reads_the_scheduled_runs_from_the_desktop_store(env):
+    store = env / "desktop-sessions" / "acct" / "org"
+    store.mkdir(parents=True)
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    (store / "local_s1.json").write_text(json.dumps({"scheduledTaskId": "inbox-check", "cliSessionId": "sched-1",
+                                                      "createdAt": int(start.timestamp() * 1000)}))
+    ts = start.isoformat().replace("+00:00", "Z")
+    _write(_project(env) / "sched-1.jsonl", [
+        {"type": "user", "timestamp": ts, "turnOrigin": "scheduled", "message": {"role": "user", "content": "run"}},
+        _usage("q1", ts, model="claude-opus-5-5", cache_read_input_tokens=200_000, output_tokens=1000)])
+    out = env / "dash.html"
+    assert fd.main(["--out", str(out), "--no-reconcile"]) == 0
+    page = out.read_text(encoding="utf-8")
+    sched = page.split('<section class="view" id="view-scheduled">', 1)[1]
+    assert "<a href=\"#sched-inbox-check\">inbox-check</a></td><td>opus-5-5</td><td>1</td><td>1</td><td>$0.06</td><td>201.0k</td>" in sched
+    assert '<details class="task" id="sched-inbox-check"' in sched
+
+
+def test_a_scheduled_task_opens_its_runs_newest_first():
+    now = fd._ts("2026-03-04T00:00:00Z")
+    agent = {"type": "example:reviewer", "models": ["claude-haiku-5-5"], "cost": 0.1, "unpriced": [],
+             "tokens": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 40}}
+    runs = [_sched_run("inbox-check", "2026-03-01T09:00:00Z", "quiet", 0.4, summary="nothing <new>"),
+            _sched_run("inbox-check", "2026-03-02T09:00:00Z", "notified", 0.6, agents=[agent]),
+            _sched_run("inbox-check", "2026-03-03T09:00:00Z", "quiet", 0.0, 0, error="limit reached", models=[],
+                       end=fd._ts("2026-03-03T09:00:42Z")),
+            _sched_run("alert-watch", "2026-03-03T10:00:00Z", "quiet", 0.3)]
+    html_ = fd.scheduled(runs, [], now)
+    assert html_.count('<details class="task" id="sched-') == 2  # once per task, not once per period pane
+    panel = html_.split('id="sched-inbox-check"', 1)[1].split("</details>", 1)[0]
+    assert panel.index("2026-03-03 09:00") < panel.index("2026-03-02 09:00") < panel.index("2026-03-01 09:00")
+    assert "<td>42s</td>" in panel and "<td>2m</td>" in panel
+    assert "3 runs · $1.00" in panel and "alert-watch" not in panel
+    epoch = int(fd._ts("2026-03-02T09:00:00Z").timestamp())
+    assert panel.count(f'data-start="{epoch}"') == 2  # the run and its subagent leave the period together
+    assert "↳ example:reviewer" in panel and "<td>haiku-5-5</td>" in panel
+    assert "nothing &lt;new&gt;" in panel and "limit reached" in panel and ">error</span>" in panel
+    assert "tr.run" in fd.SCRIPT and "tr.sched-row" in fd.SCRIPT
+
+
+def test_the_page_names_the_model_of_every_step_and_subagent(env):
+    proj = _project(env)
+    _write(proj / "sid1.jsonl", [_usage("m1", "2026-01-05T10:21:00Z", model="claude-opus-5-6", output_tokens=1),
+                                 _usage("m2", "2026-01-05T10:41:00Z", model="claude-sonnet-5-6", output_tokens=2)])
+    sub = proj / "sid1" / "subagents"
+    _write(sub / "agent-r.jsonl", [_usage("r1", "2026-01-05T10:42:00Z", model="claude-haiku-5-5", output_tokens=8)])
+    (sub / "agent-r.meta.json").write_text(json.dumps({"agentType": "example:reviewer", "description": "review"}))
+    _events("T1", TASK_ROWS)
+    for _ in range(2):  # parsed, then from the disk cache
+        (model,) = fd.build(ft.telemetry_dir(), cache_path=fd.default_cache())
+        assert [s["models"] for s in model["steps"]] == [[], ["claude-opus-5-6"], ["claude-sonnet-5-6"]]
+        table = fd.tokens_table(model)
+        assert "<td>simo-dev:plan-execute</td><td>opus-5-6</td>" in table
+        assert "<td>simo-dev:review-loop</td><td>sonnet-5-6</td>" in table
+        assert "<td>↳ example:reviewer</td><td>haiku-5-5</td>" in table
+        assert "<td>simo-dev:task-intake</td><td>—</td>" in table  # a step that spent nothing
+        assert "example:reviewer · haiku-5-5 · review" in fd.events_list(model)
+        svg = fd.timeline_svg(model)
+        assert "example:reviewer · haiku-5-5 · review" in svg and "simo-dev:plan-execute · opus-5-6 · " in svg
+
+
+def test_an_attribution_event_shows_its_models_and_a_dash_when_it_has_none(env):
+    total = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 9}
+    by_step = [{"skill": "(none)", "session": "sid1", "start": "", "tokens": {"output_tokens": 1}, "models": ["claude-haiku-5-5"]},
+               {"skill": "simo-dev:commit", "session": "sid1", "start": "2026-01-05T10:20:00Z", "tokens": {"output_tokens": 4},
+                "models": ["claude-opus-5-5"], "agents": {"example:reviewer": {"output_tokens": 3}},
+                "agent_models": {"example:reviewer": ["claude-sonnet-5-5"]}},
+               {"skill": "simo-dev:review-loop", "session": "sid1", "start": "2026-01-05T10:30:00Z", "tokens": {"output_tokens": 4},
+                "models": "junk", "agents": {"example:other": {"output_tokens": 3}}}]
+    _events("T1", TASK_ROWS + [("2026-01-05T11:01:00Z", "attribution", {"total": total, "by_step": by_step, "sessions": 1})])
+    table = fd.tokens_table(fd.build_task("T1", fd.load_tasks(ft.telemetry_dir())[0][1]))
+    assert "<td>before the first step</td><td>haiku-5-5</td>" in table
+    assert "<td>simo-dev:commit</td><td>opus-5-5</td>" in table and "<td>↳ example:reviewer</td><td>sonnet-5-5</td>" in table
+    assert "<td>simo-dev:review-loop</td><td>—</td>" in table and "<td>↳ example:other</td><td>—</td>" in table
+
+
+def test_a_run_that_notified_and_failed_shows_both_and_only_estimated_rows_are_marked():
+    tokens = {**fd._zero(), "output_tokens": 4}
+    agents = [{"type": "exact", "models": ["claude-haiku-5-5"], "tokens": tokens, "cost": 0.1, "unpriced": []},
+              {"type": "rough", "models": ["future-model"], "tokens": tokens, "cost": 0.2, "unpriced": ["future-model"]}]
+    panel = fd.scheduled_section("inbox-check", [_sched_run("inbox-check", "2026-03-02T09:00:00Z", "notified", 0.6, error="limit reached",
+                                                            unpriced=["future-model"], agents=agents)])
+    assert '<td>notified <span class="badge st-error">error</span></td>' in panel
+    assert "<td>≈$0.60</td>" in panel and "<td>$0.10</td>" in panel and "<td>≈$0.20</td>" in panel

@@ -3,10 +3,12 @@
 Fetch unresolved review comments from a GitHub PR.
 
 Usage:
-    python3 fetch_pr_threads.py <slug> <pr_number>
+    python3 fetch_pr_threads.py <slug> <pr_number> [<host>]
 
     slug        owner/repo (e.g. octocat/hello-world)
     pr_number   PR number (integer)
+    host        GitHub host, e.g. github.example.com (default: github.com). `gh api`
+                does not take it from the current directory.
 
 Auth is delegated to the `gh` CLI. No token plumbing here.
 Output format mirrors fetch_discussions.py:
@@ -83,11 +85,11 @@ query($owner:String!, $repo:String!, $num:Int!) {
 """
 
 
-def run_gh_graphql(query: str, owner: str, repo: str, num: int, cursor: str | None = None) -> dict:
+def run_gh_graphql(host: str, query: str, owner: str, repo: str, num: int, cursor: str | None = None) -> dict:
     if shutil.which("gh") is None:
         unverifiable("Error: `gh` CLI not found. Install from https://cli.github.com/ and run `gh auth login`.")
     cmd = [
-        "gh", "api", "graphql",
+        "gh", "api", "graphql", "--hostname", host,
         "-f", f"query={query}",
         "-F", f"owner={owner}",
         "-F", f"repo={repo}",
@@ -107,11 +109,11 @@ def run_gh_graphql(query: str, owner: str, repo: str, num: int, cursor: str | No
         unverifiable(f"Error: gh api graphql returned non-JSON output - {exc}")
 
 
-def fetch_unresolved_threads(owner: str, repo: str, num: int) -> list:
+def fetch_unresolved_threads(host: str, owner: str, repo: str, num: int) -> list:
     threads = []
     cursor = None
     while True:
-        data = run_gh_graphql(THREADS_QUERY, owner, repo, num, cursor)
+        data = run_gh_graphql(host, THREADS_QUERY, owner, repo, num, cursor)
         pr = data["data"]["repository"]["pullRequest"]
         if pr is None:
             unverifiable(f"Error: PR #{num} not found in {owner}/{repo}.")
@@ -126,8 +128,8 @@ def fetch_unresolved_threads(owner: str, repo: str, num: int) -> list:
     return threads
 
 
-def fetch_review_bodies(owner: str, repo: str, num: int) -> list:
-    data = run_gh_graphql(REVIEWS_QUERY, owner, repo, num)
+def fetch_review_bodies(host: str, owner: str, repo: str, num: int) -> list:
+    data = run_gh_graphql(host, REVIEWS_QUERY, owner, repo, num)
     pr = data["data"]["repository"]["pullRequest"]
     if pr is None:
         unverifiable(f"Error: PR #{num} returned no pullRequest node for the reviews query in {owner}/{repo}.")
@@ -142,11 +144,12 @@ def fetch_review_bodies(owner: str, repo: str, num: int) -> list:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <slug> <pr_number>", file=sys.stderr)
+    if len(sys.argv) not in (3, 4):
+        print(f"Usage: {sys.argv[0]} <slug> <pr_number> [<host>]", file=sys.stderr)
         sys.exit(1)
 
     slug, pr_str = sys.argv[1], sys.argv[2]
+    host = sys.argv[3] if len(sys.argv) == 4 else "github.com"
     if "/" not in slug:
         sys.exit(f"Error: invalid slug '{slug}', expected owner/repo.")
     owner, repo = slug.split("/", 1)
@@ -157,7 +160,7 @@ def main() -> None:
 
     count = 0
 
-    for thread in fetch_unresolved_threads(owner, repo, num):
+    for thread in fetch_unresolved_threads(host, owner, repo, num):
         path = thread.get("path") or "(general comment)"
         line = thread.get("line") or "?"
         for c in thread["comments"]["nodes"]:
@@ -168,7 +171,7 @@ def main() -> None:
             print()
             count += 1
 
-    for review in fetch_review_bodies(owner, repo, num):
+    for review in fetch_review_bodies(host, owner, repo, num):
         author = (review.get("author") or {}).get("login") or "unknown"
         state = review.get("state") or ""
         print(f"## {author} — review summary ({state})")

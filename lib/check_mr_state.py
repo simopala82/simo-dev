@@ -60,28 +60,22 @@ import os.path
 import subprocess
 import sys
 
-OPEN_STATES = {"opened", "open"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from forges import FORGES  # noqa: E402
+
+OPEN_STATES = {f.OPEN_STATE.lower() for f in FORGES.values()}
 
 # Sentinels distinguishing "confirmed absent" from "could not tell" through
-# every layer (_run -> glab_state/gh_state -> detect_state -> main). Plain
+# every layer (_run -> detect_state -> main). Plain
 # objects, not strings, so they can never collide with a real MR/PR state.
 NOT_FOUND = object()
 UNVERIFIABLE = object()
 
-# Forge CLI error text isn't a stable contract across versions. A missed
-# match here only downgrades to UNVERIFIABLE (fail-closed STOP), never to a
-# silent push -- so an outdated marker is a (safe) missed optimization, not
-# a correctness bug.
-NOT_FOUND_MARKERS = {
-    "glab": ("no open merge request available for",),
-    "gh": ("no pull requests found",),
-}
 
-
-def _run(tool: str, args: list[str], cwd: str) -> object:
+def _run(args: list[str], not_found_markers: tuple[str, ...], cwd: str) -> object:
     """Run a forge CLI command with `cwd` as its working directory.
 
-    Returns stdout on success, NOT_FOUND when stderr matches `tool`'s known
+    Returns stdout on success, NOT_FOUND when stderr matches the forge's known
     "no MR/PR" message, or UNVERIFIABLE for anything else that prevented a
     definitive answer (missing binary, unusable cwd, auth/network error,
     unrecognized stderr).
@@ -96,8 +90,12 @@ def _run(tool: str, args: list[str], cwd: str) -> object:
         # them are "could not ask", not "no MR" -- fail closed, never a traceback.
         return UNVERIFIABLE
     except subprocess.CalledProcessError as exc:
+        # Forge CLI error text isn't a stable contract across versions. A missed
+        # match here only downgrades to UNVERIFIABLE (fail-closed STOP), never to a
+        # silent push -- so an outdated marker is a (safe) missed optimization, not
+        # a correctness bug.
         stderr = (exc.stderr or "").lower()
-        if any(marker in stderr for marker in NOT_FOUND_MARKERS[tool]):
+        if any(marker in stderr for marker in not_found_markers):
             return NOT_FOUND
         return UNVERIFIABLE
 
@@ -117,42 +115,19 @@ def _extract_state(out: str) -> object:
     return state if isinstance(state, str) and state else UNVERIFIABLE
 
 
-def glab_state(ref: str, cwd: str) -> object:
-    # No -R here: a bare `owner/repo` pins the path but not the host, so glab
-    # resolves it against `glab config get host` and 404s on a self-hosted
-    # origin (measured 2026-08-15, glab 1.110.0). The cwd is what both CLIs
-    # actually resolve their project from.
-    out = _run("glab", ["glab", "mr", "view", ref, "-F", "json"], cwd)
-    if out is NOT_FOUND or out is UNVERIFIABLE:
-        return out
-    return _extract_state(out)
-
-
-def gh_state(ref: str, slug: str | None, cwd: str) -> object:
-    args = ["gh", "pr", "view", ref, "--json", "state"]
-    if slug:
-        args += ["--repo", slug]
-    out = _run("gh", args, cwd)
-    if out is NOT_FOUND or out is UNVERIFIABLE:
-        return out
-    return _extract_state(out)
-
-
 def detect_state(ref: str, forge: str | None, slug: str | None, cwd: str) -> object:
-    """Try glab then gh (or only the one named by `forge`).
+    """Try every forge in FORGES order (or only the one named by `forge`).
 
     A definitive NOT_FOUND from one forge wins over an UNVERIFIABLE from the
     other -- e.g. glab confirms no MR exists while gh is simply missing from
     PATH must still resolve to "no MR found", not "could not verify".
     """
     results = []
-    if forge in (None, "glab"):
-        state = glab_state(ref, cwd)
-        if state is not NOT_FOUND and state is not UNVERIFIABLE:
-            return state
-        results.append(state)
-    if forge in (None, "gh"):
-        state = gh_state(ref, slug, cwd)
+    for name, f in FORGES.items():
+        if forge not in (None, name):
+            continue
+        out = _run(f.state_argv(ref, slug), f.NOT_FOUND_MARKERS, cwd)
+        state = _extract_state(out) if isinstance(out, str) else out
         if state is not NOT_FOUND and state is not UNVERIFIABLE:
             return state
         results.append(state)
@@ -162,17 +137,18 @@ def detect_state(ref: str, forge: str | None, slug: str | None, cwd: str) -> obj
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ref")
+    by_cli = {f.CLI: name for name, f in FORGES.items()}
     # Required, not defaulted: both CLIs resolve their project from the process
     # cwd, so an omitted value would silently answer about whatever directory
     # the caller happened to sit in -- the exact defect this flag closes. A
     # missing required argument is an argparse usage error, which exits 2 =
     # "could not verify" = STOP, matching the fail-closed contract above.
     parser.add_argument("--cwd", required=True, help="absolute path of the repo/worktree to ask about")
-    # Accept both CLI-tool names and detect_remote.py's FORGE values (gitlab|github).
+    # Accept both CLI-tool names (glab|gh) and detect_remote.py's FORGE values (gitlab|github).
     # Any argparse usage error (bad --forge, missing ref) exits 2 -- same as our
     # own "could not verify" code, deliberately: a usage accident should fail
     # closed (STOP) exactly like a missing glab/gh binary would.
-    parser.add_argument("--forge", choices=["glab", "gh", "gitlab", "github"])
+    parser.add_argument("--forge", choices=[*by_cli, *FORGES])
     parser.add_argument("--slug")
     args = parser.parse_args(argv)
     # A relative --cwd resolves against the ambient process cwd, which is the
@@ -181,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isabs(args.cwd):
         parser.error(f"--cwd must be an absolute path, got {args.cwd!r}")
 
-    forge = {"gitlab": "glab", "github": "gh"}.get(args.forge, args.forge)
+    forge = by_cli.get(args.forge, args.forge)
     state = detect_state(args.ref, forge, args.slug, args.cwd)
     if state is UNVERIFIABLE:
         print("unverifiable")

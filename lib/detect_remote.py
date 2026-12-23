@@ -7,6 +7,9 @@
 ssh://git@host/path, https://host/path[.git]), same SSH host-alias resolution via
 `ssh -G`, same DETECT_REMOTE_URL test-isolation override.
 
+The forge of a host: its entry in ~/.claude/simo-dev/forge.json (lib/forge_config.py), else the
+built-in rules of each forge (`api_host` in lib/forges/): gitlab.* is GitLab, github.com is GitHub.
+
 Usage: detect_remote.py <worktree-abs>
 Prints `FORGE=<gitlab|github>  SLUG=<owner/repo>  API_HOST=<hostname>` to stdout and
 exits 0 on success. On failure (missing argument, unresolvable forge) prints a
@@ -20,23 +23,33 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 
-_GITLAB_HOST_RE = re.compile(r"^gitlab\.")
+_LIB_DIR = os.path.dirname(os.path.abspath(__file__))
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+import forge_config  # noqa: E402
+from forges import FORGES  # noqa: E402
+
+_SUPPORTED_URLS = ("https://", "http://", "git@", "ssh://git@")
 
 
-def _forge_for_host(host: str) -> str | None:
-    if _GITLAB_HOST_RE.match(host):
-        return "gitlab"
-    if "github.com" in host:
-        return "github"
-    return None
+def _classify(names: list[str]) -> tuple[str, str] | None:
+    """(forge, API host) of origin's host, None when unknown. `names`: the host as written in the URL,
+    then the one its SSH alias stands for, if any. ValueError on a broken forge.json."""
+    for name in names:
+        configured = forge_config.forge_type(name)
+        if configured:
+            return configured, name
+    tries = [(name, False) for name in names] + [(name, True) for name in reversed(names)]
+    return next(((forge, host) for name, loose in tries for forge, f in FORGES.items() if (host := f.api_host(name, loose))), None)
 
 
 def _host_from_url(url: str) -> str:
     host = re.sub(r"^(ssh://)?git@", "", url)
-    host = re.sub(r"^https?://", "", host)
+    host = re.sub(r"^https?://([^/]*@)?", "", host)
     host = re.sub(r"[:/].*$", "", host)
     return host
 
@@ -77,22 +90,29 @@ def detect(repo: str | None) -> tuple[str, str, str] | None:
         url = result.stdout.strip()
 
     host = _host_from_url(url)
-    forge = _forge_for_host(host)
-    if forge is not None:
-        api_host = host
-    else:
-        resolved = ""
-        if url.startswith("git@") or url.startswith("ssh://git@"):
-            resolved = _resolve_ssh_alias(host)
-        forge = _forge_for_host(resolved) if resolved else None
-        if forge is None:
-            print("detect_remote: unknown forge for origin '{}' (host '{}' -> '{}')".format(
-                url, host, resolved or "?"), file=sys.stderr)
+    names = [host]
+    if url.startswith(("git@", "ssh://git@")):
+        resolved = _resolve_ssh_alias(host)
+        if resolved and resolved != host:
+            names.append(resolved)
+    try:
+        found = _classify(names)
+    except ValueError as e:
+        print(f"detect_remote: {e}", file=sys.stderr)
+        return None
+    if found is None:
+        # Never the URL: an https origin can carry a password.
+        if not url.startswith(_SUPPORTED_URLS):
+            print("detect_remote: unknown forge: origin is missing or not one of https://<host>/, git@<host>:, "
+                  "ssh://git@<host>/", file=sys.stderr)
             return None
-        api_host = resolved
-
-    slug = _slug_from_url(url)
-    return forge, slug, api_host
+        other = f" (or {names[0]!r}, if that is its web address)" if len(names) > 1 else ""
+        print(f"detect_remote: unknown forge for origin's host {names[-1]!r}{other}. A GitLab or GitHub server? Configure it: "
+              f'python3 "{_LIB_DIR}/forge_config.py" set {shlex.quote(names[-1])} type <{"|".join(forge_config.FORGE_TYPES)}>',
+              file=sys.stderr)
+        return None
+    forge, api_host = found
+    return forge, _slug_from_url(url), api_host
 
 
 def main(argv: list[str]) -> int:

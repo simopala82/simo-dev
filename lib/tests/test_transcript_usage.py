@@ -187,3 +187,17 @@ def test_launch_ts_is_the_earliest_parsable_record(tmp_path):
     records, _ = tu.read_usage(t)
     assert tu.launch_ts(records) == "2026-11-09T10:01:00.000Z"
     assert tu.launch_ts({}) == ""
+
+
+@pytest.mark.parametrize("model, output", [("claude-opus-5-6", 20.0), ("claude-sonnet-5-6", 10.0)])
+def test_the_5_6_models_are_priced_exactly(model, output):
+    rec = {"usage": _usage(out=1_000_000), "model": model}
+    assert tu.unpriced([rec]) == [] and tu.dollars(tu.cost(rec)) == pytest.approx(output)
+
+
+def test_models_lists_the_ones_that_spent_tokens_costliest_first():
+    recs = [{"usage": _usage(out=10), "model": "claude-haiku-5-5"}, {"usage": _usage(out=10), "model": "claude-opus-5-5[1m]"},
+            {"usage": _usage(out=10), "model": "claude-opus-5-5"}, {"usage": _usage(), "model": "<synthetic>"},
+            {"usage": _usage(out=10), "model": ""}]
+    assert tu.models(recs) == ["claude-opus-5-5", "claude-haiku-5-5"]
+    assert tu.models([]) == []
