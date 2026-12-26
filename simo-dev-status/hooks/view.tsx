@@ -13,15 +13,18 @@ export type StripModel = {
   plan: string | null
   tasks: BgTask[]
   now: number
-  // When the reviewer holding the edit lock started; null: edits are not locked.
-  lockedSince: number | null
+  // The task of the reviewer holding the edit lock; null: edits are not locked.
+  lockedBy: string | null
   isGuardOff: boolean
   // Null: not read yet, or switched off.
   usage: UsageFigures | null
 }
 
-// One piece of a row: a link when it has an `href`, else text.
-type Part = { key: string; text: string; href?: string; isBold?: boolean; isDim?: boolean; color?: string; isPill?: boolean }
+// One piece of a row: a link when it has an `href`, else text. A joined one stays on the line of the piece before it.
+type Part = { key: string; text: string; href?: string; isBold?: boolean; isDim?: boolean; color?: string; isPill?: boolean; isJoined?: boolean }
+
+// The least room, in characters, a row leaves at the left of its figures: with less, the text there would break inside its words.
+const LEFT_MIN = 24
 
 /** Where the session works: the tree, its branch and state, then the ticket and the merge requests. */
 export function whereParts(place: Place | null, mrs: readonly MergeRequest[], isTerminal: boolean): Part[] {
@@ -40,7 +43,7 @@ export function whereParts(place: Place | null, mrs: readonly MergeRequest[], is
   if (place.ticket !== null && place.ticketUrl !== null) parts.push({ key: 'ticket', text: place.ticket, href: place.ticketUrl })
   for (const mr of mrs) {
     parts.push({ key: `mr-${mr.ref}`, text: mr.ref, href: mr.url })
-    if (!isTerminal) parts.push({ key: `mr-state-${mr.ref}`, text: MR_STATE_LABEL[mr.state].text, color: MR_STATE_LABEL[mr.state].color })
+    if (!isTerminal) parts.push({ key: `mr-state-${mr.ref}`, text: MR_STATE_LABEL[mr.state].text, color: MR_STATE_LABEL[mr.state].color, isJoined: true })
   }
 
   return parts
@@ -58,15 +61,19 @@ export function flowParts(model: StripModel, isTerminal: boolean): Part[] {
   return parts
 }
 
-/** The background tasks, one piece each while running or failed; the finished ones by name only when there is one. */
-export function taskParts(tasks: readonly BgTask[]): Part[] {
+/** The background tasks, one piece each while running or failed, the one that locks edits with its time and the lock; the finished ones by name only when there is one. */
+export function taskParts(tasks: readonly BgTask[], lockedBy: string | null, now: number): Part[] {
   const parts: Part[] = tasks
     .filter(task => task.status !== 'done')
-    .map(task => ({
-      key: `task-${task.id}`,
-      text: `${TASK_ICON[task.status]} ${task.label}`,
-      ...(task.status === 'failed' ? { color: 'error' } : {}),
-    }))
+    .flatMap(task => {
+      const text = `${TASK_ICON[task.status]} ${task.label}`
+      if (task.id !== lockedBy) return [{ key: `task-${task.id}`, text, ...(task.status === 'failed' ? { color: 'error' } : {}) }]
+
+      return [
+        { key: `task-${task.id}`, text: `${text} ${elapsed(now - task.startedAt)}` },
+        { key: 'locked', text: '· edits locked', color: 'error', isJoined: true },
+      ]
+    })
   const done = tasks.filter(task => task.status === 'done')
   const [only] = done
   if (done.length === 1 && only !== undefined) parts.push({ key: `task-${only.id}`, text: `${TASK_ICON.done} ${only.label}`, isDim: true })
@@ -105,7 +112,7 @@ export function strip(ui: ElementTable, isTerminal: boolean, model: StripModel, 
       ...where.filter(part => part.href !== undefined).map(part => [part]),
       ...flow.map(part => [part]),
       ...(running > 0 ? [[{ key: 'bg', text: `bg ${running}`, color: 'cyan' }]] : []),
-      ...(model.lockedSince === null ? [] : [[{ key: 'locked', text: 'locked', color: 'error' }]]),
+      ...(model.lockedBy === null ? [] : [[{ key: 'locked', text: 'locked', color: 'error' }]]),
       ...[...session, ...limits].map(one => [{ key: `usage-${one.key}`, text: `${one.short} ${one.value}`, color: one.color }]),
     ].filter(group => group.length > 0)
 
@@ -119,16 +126,12 @@ export function strip(ui: ElementTable, isTerminal: boolean, model: StripModel, 
     )
   }
 
-  const inFlight = taskParts(model.tasks)
+  const inFlight = taskParts(model.tasks, model.lockedBy, model.now)
   const tasks: Part[] = [
     ...(model.plan === null ? [] : [{ key: 'plan', text: model.plan }]),
     ...(model.plan === null || inFlight.length === 0 ? [] : [{ key: 'plan-sep', text: '|', isDim: true }]),
     ...inFlight,
   ]
-  const lock: Part[] =
-    model.lockedSince === null
-      ? []
-      : [{ key: 'locked', text: `edits locked · reviewer running ${elapsed(model.now - model.lockedSince)}`, color: 'error' }]
 
   const figure = (one: Figure) => (
     <Box key={`usage-${one.key}`} flexDirection="row" alignItems="center" columnGap={1}>
@@ -142,37 +145,45 @@ export function strip(ui: ElementTable, isTerminal: boolean, model: StripModel, 
       {one.detail !== undefined && draw({ key: 'detail', text: one.detail, isDim: true })}
     </Box>
   )
-  // The figures that close a row. When they do not fit beside what is at their left they drop to a line of their own, still at the right edge.
+  // The figures that close a row. They stay on its first line while the left side has LEFT_MIN beside them, and what is there wraps, its last
+  // pieces first. With less room they drop to a line of their own, still at the right edge.
   const atEdge = (key: string, figures: Figure[]) =>
     figures.length > 0 && (
-      <Box key={key} flexDirection="row" flexWrap="wrap" flexGrow={1} justifyContent="flex-end" alignItems="center" columnGap={2}>
+      <Box key={key} flexDirection="row" flexWrap="wrap" justifyContent="flex-end" alignItems="center" columnGap={2}>
         {figures.map(figure)}
       </Box>
     )
+  // Each piece with those joined to it, which wrap as one.
+  const drawUnits = (parts: readonly Part[]) => {
+    const units: Part[][] = []
+    for (const part of parts) {
+      if (part.isJoined === true) units.at(-1)?.push(part)
+      else units.push([part])
+    }
+
+    return units.map(unit => (
+      <Box key={`unit-${unit[0]?.key}`} flexDirection="row" alignItems="center" columnGap={1}>
+        {unit.map(draw)}
+      </Box>
+    ))
+  }
 
   return (
     <Box key="simo-dev-status" flexDirection="column">
       <Box key="rows" flexDirection="column" paddingX={1}>
-        <Box key="place" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
-          <Box key="here" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-            <Box key="where" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-              {where.map(draw)}
-            </Box>
+        <Box key="place" flexDirection="row" flexWrap="wrap" justifyContent="flex-end" alignItems="flex-start" columnGap={2}>
+          <Box key="here" flexDirection="row" flexWrap="wrap" width={LEFT_MIN} flexGrow={1} flexShrink={1} minWidth={0} alignItems="center" columnGap={1}>
+            {drawUnits(where)}
             <Box key="flow" flexDirection="row" alignItems="center" columnGap={1}>
               {flow.map(draw)}
             </Box>
           </Box>
           {atEdge('session', session)}
         </Box>
-        {(tasks.length > 0 || lock.length > 0 || limits.length > 0) && (
-          <Box key="work" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
-            <Box key="in-flight" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
-              <Box key="tasks" flexDirection="row" flexWrap="wrap" columnGap={2}>
-                {tasks.map(draw)}
-              </Box>
-              <Box key="lock" flexDirection="row">
-                {lock.map(draw)}
-              </Box>
+        {(tasks.length > 0 || limits.length > 0) && (
+          <Box key="work" flexDirection="row" flexWrap="wrap" justifyContent="flex-end" alignItems="flex-start" columnGap={2}>
+            <Box key="in-flight" flexDirection="row" flexWrap="wrap" width={LEFT_MIN} flexGrow={1} flexShrink={1} minWidth={0} alignItems="center" columnGap={2}>
+              {drawUnits(tasks)}
             </Box>
             {atEdge('limits', limits)}
           </Box>

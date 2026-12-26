@@ -627,7 +627,8 @@ export const register: Register = (on, options) => {
     const agent = e.agentId
     if (agent !== undefined) {
       const endedAt = await $.clock.now()
-      await update($, bgTasks, list => endTask(list, agent, e.reason === 'answer' ? 'done' : 'failed', endedAt))
+      const end = e.reason === 'answer' ? 'done' : e.reason === 'aborted' ? 'stopped' : 'failed'
+      await update($, bgTasks, list => endTask(list, agent, end, endedAt))
     }
     if (e.agentId === undefined) {
       await update($, isGuardOff, () => false)
@@ -824,7 +825,7 @@ export const register: Register = (on, options) => {
         plan: planText(await read($, plan)),
         tasks,
         now,
-        lockedSince: review?.startedAt ?? null,
+        lockedBy: review?.id ?? null,
         isGuardOff: isOff,
         usage: used === null ? null : usageFigures(used, now),
       },

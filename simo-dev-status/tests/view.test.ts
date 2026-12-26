@@ -19,7 +19,7 @@ const TASK_TREE: Place = {
   ticketUrl: 'https://tracker.example/browse/ABC-12',
 }
 const OPEN_MR: MergeRequest = { ref: '!482', url: 'https://gitlab.example.com/group/acme-api/-/merge_requests/482', state: 'open' }
-const QUIET: StripModel = { place: MAIN, mrs: [], step: null, isAutorun: false, plan: null, tasks: [], now: NOW, lockedSince: null, isGuardOff: false, usage: null }
+const QUIET: StripModel = { place: MAIN, mrs: [], step: null, isAutorun: false, plan: null, tasks: [], now: NOW, lockedBy: null, isGuardOff: false, usage: null }
 const texts = (parts: { text: string }[]) => parts.map(part => part.text)
 
 describe('where the session works', () => {
@@ -77,15 +77,21 @@ describe('the work in flight', () => {
   const task = (id: string, status: BgTask['status'], label: string): BgTask => ({ id, label, status, startedAt: NOW, endedAt: status === 'running' ? null : NOW })
 
   test('running and failed tasks have a piece each, in order', () => {
-    const parts = taskParts([task('a', 'running', 'code-reviewer'), task('b', 'failed', 'build docs'), task('c', 'running', 'pytest lib/tests')])
+    const parts = taskParts([task('a', 'running', 'code-reviewer'), task('b', 'failed', 'build docs'), task('c', 'running', 'pytest lib/tests')], null, NOW)
     expect(texts(parts)).toEqual(['⟳ code-reviewer', '✗ build docs', '⟳ pytest lib/tests'])
     expect(parts.map(part => part.color)).toEqual([undefined, 'error', undefined])
   })
 
+  test('the reviewer that locks edits says so, with the time it has run', () => {
+    const parts = taskParts([task('a', 'running', 'review the diff'), task('b', 'running', 'pytest')], 'a', NOW + 4 * 60_000)
+    expect(texts(parts)).toEqual(['⟳ review the diff 4m', '· edits locked', '⟳ pytest'])
+    expect(parts[1]).toMatchObject({ color: 'error', isJoined: true })
+  })
+
   test('one finished task keeps its name, more are counted', () => {
-    expect(texts(taskParts([task('a', 'done', 'pytest lib/tests')]))).toEqual(['✓ pytest lib/tests'])
-    expect(texts(taskParts([task('a', 'done', 'x'), task('b', 'running', 'y'), task('c', 'done', 'z')]))).toEqual(['⟳ y', '✓ 2 done'])
-    expect(taskParts([])).toEqual([])
+    expect(texts(taskParts([task('a', 'done', 'pytest lib/tests')], null, NOW))).toEqual(['✓ pytest lib/tests'])
+    expect(texts(taskParts([task('a', 'done', 'x'), task('b', 'running', 'y'), task('c', 'done', 'z')], null, NOW))).toEqual(['⟳ y', '✓ 2 done'])
+    expect(taskParts([], null, NOW)).toEqual([])
   })
 })
 
@@ -117,14 +123,13 @@ describe('the strip as drawn', () => {
     await settled()
 
     const ui = await mountStrip($)
-    expect((await ui.find({ key: 'where' }))?.text).toContain('acme-web')
-    expect((await ui.find({ key: 'where' }))?.text).toContain('⎇ feat/ABC-12-status-strip')
+    expect((await ui.find({ key: 'here' }))?.text).toBe('acme-web›status-strip⎇ feat/ABC-12-status-strip● 2↑3 ↓1ABC-12!482opentask-intake')
     expect((await ui.findAll({ type: 'Link' })).map(link => [link.props.label, link.props.href])).toEqual([
       ['ABC-12', 'https://tracker.example/browse/ABC-12'],
       ['!482', 'https://gitlab.example.com/group/acme-web/-/merge_requests/482'],
     ])
-    expect(await ui.find({ type: 'Text', text: /^open$/ })).toBeDefined()
-    expect((await ui.find({ key: 'flow' }))?.text).toContain('task-intake')
+    // The state never leaves its merge request for the next line.
+    expect((await ui.find({ key: 'unit-mr-!482' }))?.text).toBe('!482open')
     expect(await ui.find({ key: 'pill-step' })).toBeDefined()
     expect(await ui.find({ key: 'work' })).toBeUndefined()
   })
@@ -138,9 +143,9 @@ describe('the strip as drawn', () => {
     await clock.advance(4 * 60_000)
 
     const ui = await mountStrip($)
-    expect((await ui.find({ key: 'tasks' }))?.text).toContain('⟳')
-    expect((await ui.find({ key: 'lock' }))?.text).toBe('edits locked · reviewer running 4m')
-    expect((await ui.find({ key: 'work' }))?.text).toMatch(/reviewer running 4m5h23%week78%$/)
+    // One entry for the reviewer and the lock it holds.
+    expect((await ui.find({ key: 'unit-task-rev-1' }))?.text).toBe('⟳ review 4m· edits locked')
+    expect((await ui.find({ key: 'work' }))?.text).toBe('⟳ review 4m· edits locked5h23%week78%')
   })
 
   test('terminal: one line, with the background count and the lock as words', async ($, on) => {
@@ -186,10 +191,16 @@ describe('the strip as drawn', () => {
     // With nothing in flight the last row is there for the limits alone.
     const work = await ui.find({ key: 'work' })
     expect(work?.text).toBe('5h23%week78%')
-    // On a narrow window the figures drop to a line of their own, still at the edge, and wrap there instead of running past it.
-    for (const row of [place, work]) expect(row?.props.flexWrap).toBe('wrap')
+    // On a narrow window the left side of each row wraps beside the figures. It counts for its least room and not for its full text, so the
+    // figures drop to a line of their own, still at the edge, only when that room is not there.
+    for (const row of [place, work]) expect(row?.props).toMatchObject({ flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'flex-start' })
+    for (const key of ['here', 'in-flight']) {
+      expect((await ui.find({ key }))?.props).toMatchObject({ width: 24, flexGrow: 1, flexShrink: 1, minWidth: 0, flexWrap: 'wrap' })
+    }
     for (const key of ['session', 'limits']) {
-      expect((await ui.find({ key }))?.props).toMatchObject({ flexGrow: 1, flexWrap: 'wrap', justifyContent: 'flex-end' })
+      const figures = (await ui.find({ key }))?.props
+      expect(figures).toMatchObject({ flexWrap: 'wrap', justifyContent: 'flex-end' })
+      expect(figures?.flexGrow).toBeUndefined()
     }
     const fill = async (key: string) => (await ui.find({ key: `fill-${key}` }))?.props
     expect(await fill('context')).toMatchObject({ width: '91%', backgroundColor: 'error' })

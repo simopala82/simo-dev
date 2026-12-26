@@ -399,8 +399,11 @@ export const BG_KEEP = 10 * 60_000
 
 export const startTask = (tasks: BgTask[], task: BgTask): BgTask[] => [...tasks.filter(t => t.id !== task.id), task]
 
-export const endTask = (tasks: BgTask[], id: string, status: 'done' | 'failed', at: number): BgTask[] =>
-  tasks.map(t => (t.id === id && t.status === 'running' ? { ...t, status, endedAt: at } : t))
+/** How a task ended. A stopped one (by the user, by Claude, or with its session) did not fail: it leaves the list. */
+export type TaskEnd = 'done' | 'failed' | 'stopped'
+
+export const endTask = (tasks: BgTask[], id: string, end: TaskEnd, at: number): BgTask[] =>
+  end === 'stopped' ? tasks.filter(t => t.id !== id) : tasks.map(t => (t.id === id && t.status === 'running' ? { ...t, status: end, endedAt: at } : t))
 
 /** At a Stop: a running task missing from the in-flight list is done; long-finished ones are dropped. */
 export const settle = (tasks: BgTask[], inflight: readonly string[], at: number): BgTask[] =>
@@ -417,12 +420,14 @@ export function bgIdOf(result: unknown): string | null {
   return fields.status === 'async_launched' && typeof fields.agentId === 'string' ? fields.agentId : null
 }
 
+const NOTIFIED_END: Record<string, TaskEnd> = { completed: 'done', killed: 'stopped', stopped: 'stopped' }
+
 /**
  * The tasks the background-task notifications in a prompt report on (`<task-id>`, `<status>`; several
- * can arrive together), none for any other text. `completed` reads as done, any other ending (failed,
- * killed) as failed.
+ * can arrive together), none for any other text. `completed` reads as done, `killed` and `stopped` (cut when
+ * its session ended) as stopped, any other ending as failed.
  */
-export function notifiedTasks(text: string): { id: string; status: 'done' | 'failed' }[] {
+export function notifiedTasks(text: string): { id: string; status: TaskEnd }[] {
   if (!text.trimStart().startsWith('<task-notification>')) return []
 
   return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap(block => {
@@ -430,7 +435,7 @@ export function notifiedTasks(text: string): { id: string; status: 'done' | 'fai
     const id = /<task-id>([^<]+)<\/task-id>/.exec(body)?.[1]
     const status = /<status>([^<]+)<\/status>/.exec(body)?.[1]
 
-    return id === undefined || status === undefined ? [] : [{ id, status: status === 'completed' ? ('done' as const) : ('failed' as const) }]
+    return id === undefined || status === undefined ? [] : [{ id, status: NOTIFIED_END[status] ?? 'failed' }]
   })
 }
 

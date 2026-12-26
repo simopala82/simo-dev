@@ -1,4 +1,4 @@
-## 2.6.0 (2026-12-26)
+## 2.7.0 (2026-12-26)
 
 ### Features
-- feat(simo-dev-status): fit the desktop strip in two rows, usage at the right edge
+- feat(simo-dev-status): keep figures on the first row, merge the lock entry, drop stopped tasks

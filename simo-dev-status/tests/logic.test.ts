@@ -451,6 +451,9 @@ describe('background task helpers', () => {
     expect(tasks[0]).toEqual(expect.objectContaining({ status: 'failed', endedAt: 200 }))
     // Ending an already ended task changes nothing.
     expect(endTask(tasks, 'a', 'done', 250)).toEqual(tasks)
+    // A stopped one goes, running or already ended.
+    expect(endTask(tasks, 'a', 'stopped', 250).map(t => t.id)).toEqual(['b'])
+    expect(endTask(tasks, 'b', 'stopped', 250).map(t => t.id)).toEqual(['a'])
     // b is no longer in flight at Stop: done.
     tasks = settle(tasks, [], 200)
     expect(tasks[1]).toEqual(expect.objectContaining({ status: 'done', endedAt: 200 }))
@@ -469,7 +472,7 @@ describe('background task helpers', () => {
       `<task-notification>\n<task-id>bjs54g9yb</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>${status}</status>\n<summary>x</summary>\n</task-notification>`
     expect(notifiedTasks(text('completed'))).toEqual([{ id: 'bjs54g9yb', status: 'done' }])
     expect(notifiedTasks(text('failed'))).toEqual([{ id: 'bjs54g9yb', status: 'failed' }])
-    expect(notifiedTasks(text('killed'))).toEqual([{ id: 'bjs54g9yb', status: 'failed' }])
+    for (const status of ['killed', 'stopped']) expect(notifiedTasks(text(status))).toEqual([{ id: 'bjs54g9yb', status: 'stopped' }])
     expect(notifiedTasks('hello <task-id>x</task-id>')).toEqual([])
     // Several notifications dequeued together.
     const two = `${text('completed')}\n${text('failed').replace('bjs54g9yb', 'a1')}`

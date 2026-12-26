@@ -35,7 +35,9 @@ Desktop, first row:
   Before any simo-dev skill has run, no step is drawn
 
 At its right edge: how full the context is, in thousands of tokens and as a share of the window (`46k (23%)`), and
-the minutes before the prompt cache expires. On a narrow window they drop to a line of their own.
+the minutes before the prompt cache expires. On a narrow window they stay there and the rest of the row wraps, from
+its end: the step first, then the merge requests, each with its state, then the ticket. When fewer than about 24
+characters are left beside them, they drop to a line of their own.
 
 A usage figure stays short until it gets tight. From 75% it turns to the warning color, from 90% to the error
 one, and it brings its detail:
@@ -55,9 +57,10 @@ Desktop, second row, only while there is something to say:
 - the step Claude is on in the task list the desktop app shows, with its place in it (`Write the fix (2/5)`),
   hidden from the end of the turn, where the list is closed, until a later turn moves it on
 - one entry for each background task that is running or failed, and a count of the finished ones
-  (kept for 10 minutes)
-- `edits locked · reviewer running 4m` while the edit lock holds
-- at its right edge, the usage limits of the account (`5h`, `week`, `spend`), each when the engine reports it
+  (kept for 10 minutes). A task that was stopped, by you, by Claude or with its session, leaves the strip.
+  The reviewer that holds the edit lock says so, with the time it has run: `⟳ Review the diff 4m · edits locked`
+- at its right edge, the usage limits of the account (`5h`, `week`, `spend`), each when the engine reports it. On a
+  narrow window they behave like the figures of the first row, and the work in flight wraps beside them
 
 The terminal gets one line with the same facts in short form, without the task list; a usage figure there takes
 its color and no detail:

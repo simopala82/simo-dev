@@ -3,7 +3,7 @@ import type { AgentInfo, On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { AUTORUN_IDLE_MS } from '../hooks/logic'
-import { endTurn, engineBeneath, NOW, REPO, startSession, typed } from './harness'
+import { endTurn, engineBeneath, NOW, notify, REPO, startSession, typed } from './harness'
 import type { Beneath } from './harness'
 
 describe('worktree guard', () => {
@@ -398,6 +398,24 @@ describe('code reviewer', () => {
     await $.tool.call(edit)
     expect(tools).toEqual(['Agent', 'Edit'])
   })
+
+  for (const [how, stop] of [
+    ['its notification', ($: Engine) => notify($, 'rev-1', 'killed')],
+    ['the end of its turn', ($: Engine) => endTurn($, 'x', 'aborted', { agentId: 'rev-1' })],
+  ] as const) {
+    test(`a review that was stopped lets edits through, from ${how}`, async ($, on) => {
+      mock.store(on)
+      reviewEngine(on)
+      const tools = reviewing(on)
+      await startSession($)
+      await $.tool.call({ tool: 'Agent', subagent_type: 'simo-dev:code-reviewer', prompt: 'p', description: 'review' } as never)
+      await $.tool.call(edit)
+      expect(tools).toEqual(['Agent'])
+      await stop($)
+      await $.tool.call(edit)
+      expect(tools).toEqual(['Agent', 'Edit'])
+    })
+  }
 
   test('another background agent, or #main-ok, lets edits through', async ($, on) => {
     mock.store(on)

@@ -100,7 +100,7 @@ describe('the step of the plan in the strip', () => {
     await startSession($)
     await update($, { items: ITEMS })
     await $.tool.call({ tool: 'Agent', description: 'look around', prompt: 'p', run_in_background: true } as never)
-    expect((await (await mountStrip($)).find({ key: 'tasks' }))?.text).toBe('Write the fix (2/3)|⟳ look around')
+    expect((await (await mountStrip($)).find({ key: 'in-flight' }))?.text).toBe('Write the fix (2/3)|⟳ look around')
   })
 
   test("a subagent's list, a denied call and a failed one move nothing", async ($, on) => {

@@ -1,6 +1,6 @@
 {
   "name": "simo-dev-status",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A strip above the prompt for the simo-dev flow: the tree the task works in, its ticket and merge requests, the flow step, background tasks, the context, prompt cache and usage limits, and two optional guards.",
   "license": "MIT",
   "types": "./types/index.d.ts",

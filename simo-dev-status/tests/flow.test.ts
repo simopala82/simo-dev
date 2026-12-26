@@ -282,8 +282,25 @@ describe('task notifications', () => {
     const ui = await mountStrip($)
     await notify($, 'other', 'completed')
     expect(await textOf(ui)).toContain('⟳ run the suite')
-    await notify($, 'b1', 'killed')
+    await notify($, 'b1', 'failed')
     expect(await textOf(ui)).toContain('✗ run the suite')
+  })
+
+  test('a task that was stopped leaves the strip: it did not fail', async ($, on) => {
+    mock.store(on)
+    engineBeneath(on)
+    launchesAgent(on, 'a1')
+    await startSession($)
+    const launch = () => $.tool.call({ tool: 'Agent', prompt: 'p', description: 'review the diff', run_in_background: true } as never)
+    const ui = await mountStrip($)
+    await launch()
+    await notify($, 'a1', 'killed')
+    expect(await textOf(ui)).not.toContain('review the diff')
+    // An agent also ends with a turn of its own.
+    await launch()
+    expect(await textOf(ui)).toContain('⟳ review the diff')
+    await endTurn($, 'x', 'aborted', { agentId: 'a1' })
+    expect(await textOf(ui)).not.toContain('review the diff')
   })
 
   test('a typed prompt that quotes a notification ends nothing', async ($, on) => {
@@ -324,14 +341,13 @@ describe('the two guards are options', () => {
     expect(await editMain($)).toEqual({ result: 'ok' })
     expect(await editTree($)).toEqual({ result: 'ok' })
     const ui = await mountStrip($)
-    expect(await ui.find({ key: 'lock' })).toMatchObject({ text: '' })
     expect(await textOf(ui)).not.toContain('locked')
   })
 
   test('as installed: the reviewer locks edits, the main checkout is left alone once the lock is lifted', async ($, on) => {
     await guardedSession($, on)
     expect((await editTree($)) as { deny?: string }).toMatchObject({ deny: expect.stringContaining('simo-dev-status:') })
-    expect(await textOf(await mountStrip($))).toContain('edits locked · reviewer running')
+    expect(await textOf(await mountStrip($))).toContain('· edits locked')
 
     await $.prompt.submit({ text: 'go on #main-ok', origin: { kind: 'composer' }, wait: false } as never)
     expect(await editTree($)).toEqual({ result: 'ok' })
