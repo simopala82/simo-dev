@@ -34,9 +34,8 @@ Desktop, first row:
   run inside a phase (`debug`) takes its place until the next phase.
   Before any simo-dev skill has run, no step is drawn
 
-Desktop, second row, so that a long branch or step does not push the figures around: how full the context is, in
-thousands of tokens and as a share of the window (`46k (23%)`), the minutes before the prompt cache expires, then
-the usage limits of the account (`5h`, `week`, `spend`), each when the engine reports it.
+At its right edge: how full the context is, in thousands of tokens and as a share of the window (`46k (23%)`), and
+the minutes before the prompt cache expires. On a narrow window they drop to a line of their own.
 
 A usage figure stays short until it gets tight. From 75% it turns to the warning color, from 90% to the error
 one, and it brings its detail:
@@ -51,13 +50,14 @@ one, and it brings its detail:
 A dash means not known yet: the context before the first answer of a conversation, a limit whose reset has
 passed since the last answer.
 
-Desktop, third row, only while there is something to say:
+Desktop, second row, only while there is something to say:
 
 - the step Claude is on in the task list the desktop app shows, with its place in it (`Write the fix (2/5)`),
   hidden from the end of the turn, where the list is closed, until a later turn moves it on
 - one entry for each background task that is running or failed, and a count of the finished ones
   (kept for 10 minutes)
 - `edits locked · reviewer running 4m` while the edit lock holds
+- at its right edge, the usage limits of the account (`5h`, `week`, `spend`), each when the engine reports it
 
 The terminal gets one line with the same facts in short form, without the task list; a usage figure there takes
 its color and no detail:

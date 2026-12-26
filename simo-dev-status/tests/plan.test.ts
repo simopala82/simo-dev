@@ -79,7 +79,7 @@ describe('the step of the plan in the strip', () => {
   const update = ($: Engine, input: object) => $.tool.call({ tool: UPDATE, ...input } as never)
   const work = async ($: Engine) => (await (await mountStrip($)).find({ key: 'work' }))?.text
 
-  test('has the last row to itself, follows the list, and is hidden from the wrap-up to the next update', async ($, on) => {
+  test('opens the last row, follows the list, and is hidden from the wrap-up to the next update', async ($, on) => {
     mock.store(on)
     engineBeneath(on)
     answers(on)

@@ -798,7 +798,7 @@ export const register: Register = (on, options) => {
   // honor background: false; the sessions measured ignore it, and reviewLock covers them. Part of the edit lock.
   on('agent.spawn', async ($, e, next) => (opts.editLock && e.subagentType === REVIEWER && e.background ? next({ ...e, background: false }) : next(e)))
 
-  // Desktop draws two or three rows (more when narrow); the terminal draws one plain line. Whatever the mods beneath draw goes under it.
+  // Desktop draws one or two rows (more when narrow); the terminal draws one plain line. Whatever the mods beneath draw goes under it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (e.surface !== 'desktop' && e.surface !== 'terminal')) return next(e)
     const here = await read($, place)

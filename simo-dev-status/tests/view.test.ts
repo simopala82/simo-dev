@@ -129,9 +129,9 @@ describe('the strip as drawn', () => {
     expect(await ui.find({ key: 'work' })).toBeUndefined()
   })
 
-  test('desktop: a row of its own lists the work in flight and says why edits are locked', async ($, on) => {
+  test('desktop: the last row lists the work in flight, says why edits are locked and ends with the limits', async ($, on) => {
     mock.store(on)
-    const clock = engineBeneath(on)
+    const clock = engineBeneath(on, { usage: () => TIGHT })
     launchesAgent(on, 'rev-1')
     await startSession($)
     await reviewing($)
@@ -140,6 +140,7 @@ describe('the strip as drawn', () => {
     const ui = await mountStrip($)
     expect((await ui.find({ key: 'tasks' }))?.text).toContain('⟳')
     expect((await ui.find({ key: 'lock' }))?.text).toBe('edits locked · reviewer running 4m')
+    expect((await ui.find({ key: 'work' }))?.text).toMatch(/reviewer running 4m5h23%week78%$/)
   })
 
   test('terminal: one line, with the background count and the lock as words', async ($, on) => {
@@ -174,21 +175,28 @@ describe('the strip as drawn', () => {
     promptCache: { isWarm: true, expiresAt: NOW + 47 * 60_000, ttl: '1h' as const },
   }
 
-  test('desktop: the usage has a row of its own, the session apart from the limits, each level as a bar in its color', async ($, on) => {
+  test('desktop: the session closes the first row and the limits the last, at the right edge, each level as a bar in its color', async ($, on) => {
     mock.store(on)
     engineBeneath(on, { usage: () => TIGHT })
     await startSession($)
 
     const ui = await mountStrip($)
-    expect((await ui.find({ key: 'place' }))?.text).toBe('acme-api⎇ feat/ABC-12-status-strip● 2↑3 ↓1')
-    expect((await textsOf(ui)).slice(-9)).toEqual(['context', '910k (91%)', 'cache', '47m', '|', '5h', '23%', 'week', '78%'])
+    const place = await ui.find({ key: 'place' })
+    expect(place?.text).toBe('acme-api⎇ feat/ABC-12-status-strip● 2↑3 ↓1context910k (91%)cache47m')
+    // With nothing in flight the last row is there for the limits alone.
+    const work = await ui.find({ key: 'work' })
+    expect(work?.text).toBe('5h23%week78%')
+    // On a narrow window the figures drop to a line of their own, still at the edge, and wrap there instead of running past it.
+    for (const row of [place, work]) expect(row?.props.flexWrap).toBe('wrap')
+    for (const key of ['session', 'limits']) {
+      expect((await ui.find({ key }))?.props).toMatchObject({ flexGrow: 1, flexWrap: 'wrap', justifyContent: 'flex-end' })
+    }
     const fill = async (key: string) => (await ui.find({ key: `fill-${key}` }))?.props
     expect(await fill('context')).toMatchObject({ width: '91%', backgroundColor: 'error' })
     expect(await fill('seven_day')).toMatchObject({ width: '78%', backgroundColor: 'warning' })
     expect(await fill('five_hour')).toMatchObject({ width: '23%', backgroundColor: 'suggestion' })
     expect(await fill('cache')).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: '910k (91%)' }))?.props.color).toBe('error')
-    expect(await ui.find({ key: 'work' })).toBeUndefined()
   })
 
   test('terminal: the usage closes the line, a word and a figure each, in its color', async ($, on) => {

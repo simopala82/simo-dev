@@ -75,7 +75,7 @@ export function taskParts(tasks: readonly BgTask[]): Part[] {
   return parts
 }
 
-/** The strip: on desktop a row for the place and the flow, one for the usage and, while there is any, one for the work in flight; on the terminal one line. */
+/** The strip: on desktop a row for the place and the flow, then one for the work in flight, with the session's usage and the account's limits at their right edge; on the terminal one line. */
 export function strip(ui: ElementTable, isTerminal: boolean, model: StripModel, below: RenderChildren) {
   const { Box, Text, Link } = ui
   const draw = (part: Part) => {
@@ -142,33 +142,39 @@ export function strip(ui: ElementTable, isTerminal: boolean, model: StripModel, 
       {one.detail !== undefined && draw({ key: 'detail', text: one.detail, isDim: true })}
     </Box>
   )
+  // The figures that close a row. When they do not fit beside what is at their left they drop to a line of their own, still at the right edge.
+  const atEdge = (key: string, figures: Figure[]) =>
+    figures.length > 0 && (
+      <Box key={key} flexDirection="row" flexWrap="wrap" flexGrow={1} justifyContent="flex-end" alignItems="center" columnGap={2}>
+        {figures.map(figure)}
+      </Box>
+    )
 
   return (
     <Box key="simo-dev-status" flexDirection="column">
       <Box key="rows" flexDirection="column" paddingX={1}>
-        <Box key="place" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-          <Box key="where" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-            {where.map(draw)}
+        <Box key="place" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+          <Box key="here" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+            <Box key="where" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+              {where.map(draw)}
+            </Box>
+            <Box key="flow" flexDirection="row" alignItems="center" columnGap={1}>
+              {flow.map(draw)}
+            </Box>
           </Box>
-          <Box key="flow" flexDirection="row" alignItems="center" columnGap={1}>
-            {flow.map(draw)}
-          </Box>
+          {atEdge('session', session)}
         </Box>
-        {model.usage !== null && (
-          <Box key="usage" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
-            {session.map(figure)}
-            {limits.length > 0 && draw({ key: 'usage-sep', text: '|', isDim: true })}
-            {limits.map(figure)}
-          </Box>
-        )}
-        {(tasks.length > 0 || lock.length > 0) && (
-          <Box key="work" flexDirection="row" justifyContent="space-between" alignItems="center" columnGap={2}>
-            <Box key="tasks" flexDirection="row" flexWrap="wrap" columnGap={2}>
-              {tasks.map(draw)}
+        {(tasks.length > 0 || lock.length > 0 || limits.length > 0) && (
+          <Box key="work" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+            <Box key="in-flight" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+              <Box key="tasks" flexDirection="row" flexWrap="wrap" columnGap={2}>
+                {tasks.map(draw)}
+              </Box>
+              <Box key="lock" flexDirection="row">
+                {lock.map(draw)}
+              </Box>
             </Box>
-            <Box key="lock" flexDirection="row">
-              {lock.map(draw)}
-            </Box>
+            {atEdge('limits', limits)}
           </Box>
         )}
       </Box>

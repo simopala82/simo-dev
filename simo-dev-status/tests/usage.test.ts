@@ -170,7 +170,13 @@ const warm = (left: number, percent = 41) => figures(percent, { promptCache: { i
 
 describe('usage in the session', () => {
   const measure = ($: Engine, now: Figures) => $.session.measure({ ...now, changed: ['context'] })
-  const usageOf = async ($: Engine) => (await (await mountStrip($)).find({ key: 'usage' }))?.text
+  // The session's figures, then the account's limits.
+  const usageOf = async ($: Engine) => {
+    const ui = await mountStrip($)
+    const groups = [await ui.find({ key: 'session' }), await ui.find({ key: 'limits' })]
+
+    return groups.flatMap(group => (group === undefined ? [] : [group.text])).join('|')
+  }
   // A main turn that ends with `usage`.
   const turn = ($: Engine, turnId: string, read = 0, written = 0) =>
     endTurn($, turnId, 'answer', { usage: { model: 'm', input_tokens: 1, output_tokens: 1, cache_read_input_tokens: read, cache_creation_input_tokens: written } })
@@ -345,7 +351,8 @@ describe('with usage off', () => {
     await endTurn($, 't1')
     await clock.advance(20 * MINUTE)
     const ui = await mountStrip($)
-    expect(await ui.find({ key: 'usage' })).toBeUndefined()
+    expect(await ui.find({ key: 'session' })).toBeUndefined()
+    expect(await ui.find({ key: 'limits' })).toBeUndefined()
     expect((await textsOf(ui)).join(' ')).not.toContain('context')
     expect(toasts).toEqual([])
     expect(reads).toBe(0)
