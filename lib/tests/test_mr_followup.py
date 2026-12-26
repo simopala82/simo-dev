@@ -635,7 +635,7 @@ def test_rejected_push_is_its_own_code(repo):
 
 # --- pipeline, comments, merge-info -------------------------------------------------------------
 
-DELEGATES = {("pipeline", "gitlab"): ("pipeline_poll_gitlab.py", "{w} {b}"), ("pipeline", "github"): ("pipeline_poll_github.py", "7 {w}"),
+DELEGATES = {("pipeline", "gitlab"): ("pipeline_poll_gitlab.py", "{w} {b} 7"), ("pipeline", "github"): ("pipeline_poll_github.py", "7 {w}"),
              ("comments", "gitlab"): ("fetch_discussions.py", "g/r 7 gitlab.example.com"), ("comments", "github"): ("fetch_pr_threads.py", "o/r 7 github.com")}
 
 

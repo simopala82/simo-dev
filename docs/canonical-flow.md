@@ -175,9 +175,11 @@ A tool can be callable, listed only as deferred, or absent in a given session. E
 - Otherwise (listed only as deferred, or not listed at all) → run `ToolSearch` `select:<full-tool-name>` once. Never skip that load because the name is not listed.
 - Schema returned → available. No schema (a denied or failed `ToolSearch` included), or no `ToolSearch` tool → not available: the site's own fallback, unchanged.
 
-Tools gated this way (observed, not a closed set): `SendMessage`, `mcp__ccd_session__start_session`, `mcp__visualize__show_widget`, the `mcp__ccd_session_mgmt__*` tools. Each site states the load inline and keeps its own fallback; none depends on this section being read.
+Tools gated this way (observed, not a closed set): `SendMessage`, `MarkChapter`, `mcp__ccd_session__start_session`, `mcp__visualize__show_widget`, the `mcp__ccd_session_mgmt__*` tools. Each site states the load inline and keeps its own fallback; none depends on this section being read.
 
 Observed 2026-09-30: the visualize server can register only under a hashed `mcp__<uuid>__` prefix. `select:` on the canonical name then returns no schema and the site falls back — expected, not a regression.
+
+Observed 2026-12-25: the desktop app exposed the chapter tool as `MarkChapter`, and `select:mcp__ccd_session__mark_chapter` returned no schema. The task-intake site loads both names in one `select:`.
 
 # Install & maintenance
 

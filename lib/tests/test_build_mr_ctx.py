@@ -1,6 +1,7 @@
 """Tests for lib/build_mr_ctx.py."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -204,6 +205,33 @@ def test_stacked_branch_targets_parent(tmp_path):
     assert ctx["changed_files"].strip() == "child.py"
     assert "new_file.py" not in ctx["file_stat"]
     assert len(ctx["commit_log"].strip().splitlines()) == 1
+
+
+PROMPTS = Path(__file__).parent.parent / "prompts"
+COMMIT_LOG_LABEL = re.compile(r"^Commit log \((oldest|newest) first\):\n\{commit_log\}$", re.M)
+
+
+@pytest.mark.parametrize("prompt", ["mr_presentation_create.txt", "mr_presentation_review.txt"])
+def test_commit_log_order_is_the_one_the_prompt_declares(tmp_path, prompt):
+    """The prompt tells the agent which way {commit_log} runs: red when the label or the log changes alone.
+    build_mr_ctx.py feeds the create prompt; the review one carries the same label, so it is held to the same order."""
+    label = COMMIT_LOG_LABEL.search((PROMPTS / prompt).read_text(encoding="utf-8"))
+    assert label, f"{prompt}: no 'Commit log (oldest|newest first):' line right above {{commit_log}}"
+    work = _init_repo_with_base_and_feature(tmp_path)
+    _commit(work, "second.py")
+    log = _meta(work)["commit_log"]
+    oldest_first = log.index("add new_file") < log.index("add second.py")
+    assert oldest_first == (label.group(1) == "oldest"), f"{prompt} says {label.group(1)} first, the log is:\n{log}"
+
+
+def test_commit_log_ignores_the_user_log_decorate_setting(tmp_path):
+    work = _init_repo_with_base_and_feature(tmp_path)
+    config = tmp_path / "gitconfig"
+    config.write_text("[log]\n\tdecorate = short\n")
+    result = subprocess.run([sys.executable, str(LIB)], capture_output=True, text=True, cwd=str(work),
+                            env={**os.environ, "GIT_CONFIG_GLOBAL": str(config)})
+    assert result.returncode == 0, result.stderr
+    assert "(HEAD" not in json.loads(result.stdout)["commit_log"]
 
 
 def test_unrelated_remote_branch_is_ignored(tmp_path):

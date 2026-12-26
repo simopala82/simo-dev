@@ -23,7 +23,7 @@ Phases run in order. **GATE** = stop, ask, wait for the user's answer. Arguments
 
 Ticket comment `<name>`: with a ticket key and not under phase 3's no-tracker skip, body in a temp file (first line `<name>`, plain English, `*` bullets), `python3 "$R/lib/post_tracker_comment.py" --cwd "<WT>" "<KEY>" "<file>"` (`<TOP>` before phase 5), announce `<name>: <its last stdout line>`.
 
-Phase entry, first entering 2-3 `direction`, 4 `plan` unless small, 5-6 `implement`, 7 `review`, 8 `mr`, 9 `followup`, 10-11 `merge`: `python3 "$R/lib/flow_telemetry.py" event --type step_start --task "<TASK>" --field skill=simo-dev:task-intake/<name>` (a dashboard step), then `mcp__ccd_session__mark_chapter` titled `<Name>` capitalized (no schema after one `ToolSearch` → skip for the task).
+Phase entry, first entering 2-3 `direction`, 4 `plan` unless small, 5-6 `implement`, 7 `review`, 8 `mr`, 9 `followup`, 10-11 `merge`: `python3 "$R/lib/flow_telemetry.py" event --type step_start --task "<TASK>" --field skill=simo-dev:task-intake/<name>` (a dashboard step), then a chapter titled `<Name>` capitalized, with `MarkChapter` (not callable → `ToolSearch` `select:MarkChapter,mcp__ccd_session__mark_chapter` once, use the one returned; no schema → skip for the task).
 
 ## 1. Start
 

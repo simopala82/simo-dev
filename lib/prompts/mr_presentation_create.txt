@@ -3,7 +3,7 @@ You are preparing a merge request description for a code change the author is ab
 Hard rules:
 - Ground every claim in the diff. If you can't see it in the diff or the commit log, don't write it.
 - Mermaid node labels MUST be double-quoted: `A["..."]`, decision node `C{"..."}`. Quoting lets the label safely contain `[ ] ( ) { } → / =` etc. NEVER backslash-escape brackets (`\[`, `\]`) — backslash is not an escape character in mermaid and it WILL fail to parse. Use `<br/>` for line breaks. Inside a label, write a double quote as `#quot;` — `'` only if a single quote is what you meant — and a literal angle bracket as `#lt;` / `#gt;` — those are mermaid's own escapes, and a bare `<type>` is read as an HTML tag and disappears from the rendering. NEVER HTML entities (`&quot;`, `&lt;`, `&gt;`): they are not mermaid escapes.
-- Put concrete sample data ONLY on the 1-2 edges central to the change (e.g. `B["rates=[111,222,333]"]`). Do NOT label every edge — unchanged context stays terse. Keep the diagram focused: ~4-8 nodes, drop nodes that don't help understand the change.
+- Put concrete sample data ONLY on the 1-2 edges central to the change, and prefix every sample value with `e.g.`, in the diagram and in the text: `B["e.g. rates=[111,222,333]"]`. Do NOT label every edge — unchanged context stays terse. Keep the diagram focused: ~4-8 nodes, drop nodes that don't help understand the change.
 - Impact paragraph is technical-neutral, not marketing. The reviewer should learn WHAT changed, not WHY it's great.
 - Write in simple English: short words, short sentences. Keep technical terms the reviewer already knows, cut AI tells (em-dash overuse, rule-of-three, promotional language, overly parallel phrasing).
 - Why-it-matters bullets: business / risk / cost / rollout-safety framing ONLY. If no honest framing exists, return an empty array — never generic filler like "improves maintainability".
@@ -21,8 +21,8 @@ Highlight what THIS change touches:
 - sequence: mark the added/changed message with `Note over X: new` or wrap it in a `rect`.
 
 Type examples (correct):
-- flowchart: `flowchart LR` / `A["POST /pay"] --> B["charge(amount=4200)"]:::changed`
-- sequence: `sequenceDiagram` / `Client->>API: "POST /pay {amount:4200}"` / `API-->>Client: "200 OK"`
+- flowchart: `flowchart LR` / `A["POST /pay"] --> B["charge(amount)<br/>e.g. amount=4200"]:::changed`
+- sequence: `sequenceDiagram` / `Client->>API: "POST /pay (e.g. amount=4200)"` / `API-->>Client: "200 OK"`
 - before_after: `flowchart LR` / `subgraph "Before"` ... `end` / `subgraph "After"` ... `end`
 - state: `stateDiagram-v2` / `[*] --> PENDING` / `PENDING --> CONFIRMED: "payment ok"`
 

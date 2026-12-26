@@ -45,8 +45,9 @@ seen but not concluded); POLL_NOPIPE_MAX_WAIT is clamped down to POLL_MAX_WAIT. 
 ceilings are gated on the CURRENT read's success: a forge that dies mid-poll ends
 rc 5, never a stale 3 or 4 from an earlier read. Observed limits, not a closed set:
 when the remote branch is ahead of the local HEAD (another session pushed), GitLab
-reports the local HEAD's own, possibly older, pipeline and GitHub ends 3 (`NO CHECKS
-for <sha>`).
+without <mr-iid> reports the local HEAD's own, possibly older, pipeline; with it GitLab
+ends 3, or 4 at once when HEAD's pipeline had been seen, and so does GitHub (`NO CHECKS
+for <sha>`, `HEAD MOVED`).
 """
 from __future__ import annotations
 

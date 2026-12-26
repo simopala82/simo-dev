@@ -4,10 +4,11 @@
 # ///
 """Build the context JSON for mr_presentation.py --mode create.
 
-Collects branch metadata, commit log, file stat, and (when a JIRA key is
-derivable from the branch) a light-mode ticket-view summary via jira_scope.py
-(char-capped, not line-capped). Prints a single JSON object to stdout.
-Stdlib-only; safe with branch-derived values (list-form subprocess, no shell).
+Collects branch metadata, commit log (oldest first), file stat, and (when a
+JIRA key is derivable from the branch) a light-mode ticket-view summary via
+jira_scope.py (char-capped, not line-capped). Prints a single JSON object to
+stdout. Stdlib-only; safe with branch-derived values (list-form subprocess,
+no shell).
 
 Usage:
     build_mr_ctx.py [--repo PATH] [--target BRANCH] [--print-target]
@@ -129,7 +130,7 @@ def main():
         ticket = run(["python3", scope, "--mode", "light", "--key", jira, "--repo-root", repo])
     print(json.dumps({
         "ticket_summary": ticket,
-        "commit_log": git(repo, ["log", "--oneline", f"{base}..HEAD"]),
+        "commit_log": git(repo, ["log", "--oneline", "--no-decorate", "--reverse", f"{base}..HEAD"]),
         "file_stat": git(repo, ["diff", "--stat", f"{base}..HEAD"]),
         "changed_files": git(repo, ["diff", "--name-only", f"{base}..HEAD"]),
         "branch_meta": {"source": source, "target": target, "target_source": target_source, "head_sha": head, "jira_key": jira},

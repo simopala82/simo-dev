@@ -1,0 +1,30 @@
+{
+  "name": "simo-dev-status",
+  "version": "0.1.0",
+  "description": "A strip above the prompt for the simo-dev flow: the tree the task works in, its ticket and merge requests, the flow step, background tasks, the context, prompt cache and usage limits, and two optional guards.",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "editLock": {
+      "type": "boolean",
+      "title": "Reviewer edit lock",
+      "description": "Refuse Edit, Write and NotebookEdit on repo files while simo-dev:code-reviewer runs in the background.",
+      "default": true
+    },
+    "worktreeGuard": {
+      "type": "boolean",
+      "title": "Worktree guard",
+      "description": "While the session works in a task worktree, refuse edits to the main checkout and git calls without -C.",
+      "default": false
+    },
+    "usage": {
+      "type": "boolean",
+      "title": "Usage figures",
+      "description": "Show how full the context is, when the prompt cache expires and the usage limits, and warn two minutes before the cache expires.",
+      "default": true
+    }
+  },
+  "author": {
+    "name": "Simone Palazzo"
+  }
+}

@@ -73,7 +73,7 @@ def _fake_glab_env(tmp_path, mode, worktree, env, counter, init_git):
 
 
 def _run(tmp_path, mode, worktree=None, branch=BRANCH, env=None, timeout=TIMEOUT, counter=None,
-         init_git=True):
+         init_git=True, iid=None):
     """Run the real script against a fake `glab` first on PATH. The outer process cwd
     is deliberately NOT <worktree-abs>: the fake refuses to answer unless its own cwd
     is <worktree-abs>, which is what makes the script's internal `cwd=` passthrough
@@ -85,7 +85,7 @@ def _run(tmp_path, mode, worktree=None, branch=BRANCH, env=None, timeout=TIMEOUT
     elsewhere.mkdir(exist_ok=True)
     run_env = _fake_glab_env(tmp_path, mode, worktree, env, counter, init_git)
 
-    argv = [sys.executable, str(SCRIPT), str(worktree), branch]
+    argv = [sys.executable, str(SCRIPT), str(worktree), branch] + ([] if iid is None else [iid])
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
                           env=run_env, cwd=str(elsewhere))
 
@@ -431,3 +431,163 @@ def test_interval_larger_than_the_ceiling_still_terminates_within_the_bound(tmp_
 def test_lowered_max_wait_does_not_outrun_the_no_pipeline_ceiling(tmp_path):
     r = _run(tmp_path, "empty", env={"POLL_MAX_WAIT": "1", "POLL_NOPIPE_MAX_WAIT": "60"})
     assert r.returncode == 3, r.stdout + r.stderr
+
+
+# --- with <mr-iid>: the merge request's head pipeline is the verdict ----------------------------
+
+MR_SLOW = {"POLL_MAX_WAIT": "20", "POLL_NOPIPE_MAX_WAIT": "20"}
+MR_QUICK = {"POLL_MAX_WAIT": "1", "POLL_NOPIPE_MAX_WAIT": "1"}
+PIPELINE_ELSEWHERE, MR_MOVED = "1" * 12, "2" * 12   # what the fake's `elsewhere` and `moved`/`ahead:` reads print
+
+
+def test_merge_request_pipeline_on_the_same_commit_is_the_verdict(tmp_path):
+    """The 2026-12-25 case: a push pipeline and a merge request pipeline on one commit, the push one
+    already `success` while the merge request one runs and then fails. Pre-fix: `Pipeline done: success`."""
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "success", iid="7", counter=counter, env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE="running,failed"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Pipeline done: failed" in r.stdout
+    assert "Pipeline done: success" not in r.stdout
+    calls = counter.read_text().splitlines()
+    assert calls.count("mr") == 2, "did not wait for the merge request pipeline"
+    assert calls.count("call") == 0, "the branch list was read although the merge request decides"
+
+
+@pytest.mark.parametrize("push_pipeline", ["empty", "failed"])
+def test_green_head_pipeline_is_green_whatever_the_branch_list_says(tmp_path, push_pipeline):
+    """`empty`: a project with merge request pipelines only, which the branch match reported as no
+    pipeline. `failed`: the answer is the one `mr_followup.py merge-info` gives, read from the same field."""
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, push_pipeline, iid="7", counter=counter, env={"FAKE_GLAB_MR_PIPELINE": "success"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Pipeline done: success" in r.stdout
+    assert counter.read_text().splitlines().count("mr") == 1, "a merge request pipeline needs no second read"
+
+
+def test_first_read_push_pipeline_does_not_hide_the_merge_request_pipeline(tmp_path):
+    """Right after the merge request is opened its head pipeline can still be the push pipeline,
+    already `success`; the merge request's own shows up on the next read."""
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "success", iid="7", counter=counter,
+             env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE="push:success,running,failed"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Pipeline done: failed" in r.stdout
+    assert "Pipeline done: success" not in r.stdout
+    assert counter.read_text().splitlines().count("mr") == 3
+
+
+@pytest.mark.parametrize("reads", ["push:success", "push:running,push:success"])
+def test_push_only_project_is_green_on_the_second_read(tmp_path, reads):
+    """One more read when the first one is already terminal, none when the status was seen changing."""
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "success", iid="7", counter=counter, env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE=reads))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Pipeline done: success" in r.stdout
+    assert counter.read_text().splitlines().count("mr") == 2
+
+
+@pytest.mark.parametrize("reads", ["running,moved", "running,ahead:success", "push:success,moved"])
+def test_merge_request_head_moving_after_its_pipeline_was_seen_ends_rc4_at_once(tmp_path, reads):
+    """Another push while the poll waits. The 20s ceilings against the 10s timeout prove "at once"."""
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "success", iid="7", counter=counter, timeout=10, env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE=reads))
+    assert r.returncode == 4, r.stdout + r.stderr
+    assert "HEAD MOVED" in r.stdout and MR_MOVED in r.stdout
+    assert "Pipeline done" not in r.stdout
+
+
+def test_head_pipeline_moving_to_another_commit_after_it_was_seen_ends_rc5_at_once(tmp_path):
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "success", iid="7", counter=counter, timeout=10,
+             env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE="push:running,elsewhere"))
+    assert r.returncode == 5, r.stdout + r.stderr
+    assert "UNKNOWN" in r.stdout and PIPELINE_ELSEWHERE in r.stdout
+    assert "Pipeline done" not in r.stdout
+
+
+def test_head_pipeline_leaving_the_merge_request_after_it_was_seen_is_not_no_pipeline(tmp_path):
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "empty", iid="7", counter=counter,
+             env={"POLL_MAX_WAIT": "2", "POLL_NOPIPE_MAX_WAIT": "1", "FAKE_GLAB_MR_PIPELINE": "running,none"})
+    assert r.returncode == 4, r.stdout + r.stderr
+    assert "pipeline_seen=1" in r.stdout
+    assert "NO PIPELINE" not in r.stdout
+
+
+def test_transient_merge_request_read_failure_does_not_end_the_poll(tmp_path):
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "empty", iid="7", counter=counter, env=dict(MR_SLOW, FAKE_GLAB_MR_PIPELINE="dead,success"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Pipeline done: success" in r.stdout
+
+
+@pytest.mark.parametrize("answer", ["nosha", "garbage"])
+def test_answer_that_is_not_a_merge_request_is_unverified(tmp_path, answer):
+    r = _run(tmp_path, "success", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE=answer))
+    assert r.returncode == 5, r.stdout + r.stderr
+    assert "no merge request with a head commit" in r.stdout
+    assert "LONG MERGE REQUEST BODY" not in r.stdout, "the whole answer was pasted into the verdict"
+
+
+def test_running_head_pipeline_times_out_with_rc4(tmp_path):
+    r = _run(tmp_path, "success", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE="running"))
+    assert r.returncode == 4, r.stdout + r.stderr
+    assert "TIMED OUT" in r.stdout
+    assert "Pipeline done" not in r.stdout
+
+
+def test_merge_request_without_a_head_pipeline_exits_rc3(tmp_path):
+    r = _run(tmp_path, "empty", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE="none"))
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "NO PIPELINE" in r.stdout
+
+
+def test_no_ci_config_still_exits_rc3_on_the_first_merge_request_read(tmp_path):
+    counter = tmp_path / "calls"
+    r = _run(tmp_path, "empty", iid="7", counter=counter, timeout=10,
+             env=dict(NOCI_SLOW, FAKE_GLAB_API_MODE="noconfig", FAKE_GLAB_MR_PIPELINE="none"))
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "NO CI CONFIG" in r.stdout
+    assert counter.read_text().splitlines().count("mr") == 1
+
+
+@pytest.mark.parametrize("api_mode", ["config_present", "noconfig"])
+def test_head_pipeline_on_another_commit_is_unverified_not_absent(tmp_path, api_mode):
+    """The merge request is at HEAD and has a pipeline, on a commit that is not HEAD: neither HEAD's
+    result nor "no pipeline", and with `noconfig` not "no CI config" either: a pipeline exists."""
+    r = _run(tmp_path, "empty", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE="elsewhere", FAKE_GLAB_API_MODE=api_mode))
+    assert r.returncode == 5, r.stdout + r.stderr
+    assert PIPELINE_ELSEWHERE in r.stdout
+    assert "NO CI CONFIG" not in r.stdout
+    assert "Pipeline done" not in r.stdout
+    assert "NO PIPELINE" not in r.stdout
+
+
+@pytest.mark.parametrize("read", ["moved", "ahead:success"])
+def test_merge_request_head_that_is_not_HEAD_exits_rc3(tmp_path, read):
+    """`ahead:success`: the head pipeline is still HEAD's and green, but HEAD is no longer what
+    the merge request would merge."""
+    r = _run(tmp_path, "empty", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE=read))
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "NO PIPELINE" in r.stdout and MR_MOVED in r.stdout
+    assert "Pipeline done" not in r.stdout
+
+
+def test_unreadable_merge_request_exits_rc5_with_the_cause(tmp_path):
+    r = _run(tmp_path, "success", iid="7", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE="dead"))
+    assert r.returncode == 5, r.stdout + r.stderr
+    assert "simulated forge failure" in r.stdout
+    assert "Pipeline done" not in r.stdout
+
+
+def test_merge_request_read_runs_in_the_worktree_and_asks_for_that_iid(tmp_path):
+    """A wrong <mr-iid> in the endpoint gets a 404 from the fake, so the poll never turns green."""
+    r = _run(tmp_path, "success", iid="8", env=dict(MR_QUICK, FAKE_GLAB_MR_PIPELINE="success"))
+    assert r.returncode == 5, r.stdout + r.stderr
+    assert "404 Not Found" in r.stdout
+
+
+def test_non_numeric_mr_iid_refuses_to_poll(tmp_path):
+    r = _run(tmp_path, "success", iid="seven", env={"FAKE_GLAB_MR_PIPELINE": "success"})
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "<mr-iid>" in r.stderr

@@ -68,6 +68,28 @@ The files lookup answers `404 File Not Found` only for the exactly-encoded endpo
 (path = FAKE_GLAB_CI_CONFIG_PATH or `.gitlab-ci.yml`, ref = FAKE_GLAB_BRANCH, both
 `quote(safe="")`); any other endpoint gets `404 Commit Not Found`, so wrong encoding
 cannot fast-path. FAKE_GLAB_API_LOG, when set, gets one line per api endpoint.
+
+`api projects/:id/merge_requests/<iid>` is the merge request read. It is answered only when
+FAKE_GLAB_MR_PIPELINE is set (else exit 64, like any endpoint a test did not ask for), counts as
+`mr` in FAKE_GLAB_COUNTER, not `api`, and FAKE_GLAB_API_MODE does not apply to it.
+FAKE_GLAB_MR_PIPELINE is a comma-separated list, one entry per read, the last one repeating
+(more than one entry needs FAKE_GLAB_COUNTER):
+
+  a status word of STATUS_MODES (anything else exits 65, like a mistyped FAKE_GLAB_MODE) —
+             `head_pipeline` carries it, as a `merge_request_event` pipeline on a
+             `refs/merge-requests/<iid>/head` ref; prefixed `push:`, as a `push` pipeline on
+             FAKE_GLAB_BRANCH
+  none     — `head_pipeline` is null
+  moved    — the merge request's `sha` is another commit (`2` forty times), with a `running`
+             pipeline on it; prefixed `ahead:`, a status word instead keeps the pipeline on
+             FAKE_GLAB_HEAD_SHA with that status
+  elsewhere — the merge request is at FAKE_GLAB_HEAD_SHA, its `success` pipeline on another
+             commit (`1` forty times)
+  dead     — rc 1, empty stdout
+  nosha    — rc 0, a JSON object without `sha`
+  garbage  — rc 0, not JSON
+
+An <iid> other than 7 answers `404 Not Found`, rc 1.
 """
 import json
 import os
@@ -83,22 +105,24 @@ MODE = os.environ.get("FAKE_GLAB_MODE", "empty")
 BRANCH = os.environ.get("FAKE_GLAB_BRANCH", "some-branch")
 COUNTER = os.environ.get("FAKE_GLAB_COUNTER")
 EXPECT_CWD = os.environ.get("FAKE_GLAB_EXPECT_CWD")
+MR_ENDPOINT = "projects/:id/merge_requests/"
 
 argv = sys.argv[1:]
 if argv[:2] == ["pipeline", "list"]:
     sub = "call"
 elif argv[:1] == ["api"] and len(argv) == 2:
-    sub = "api"
+    sub = "mr" if argv[1].startswith(MR_ENDPOINT) else "api"
 else:
     sys.stderr.write("fake_glab: only `pipeline list` and `api <endpoint>` are emulated\n")
     sys.exit(64)
 
-calls = 0
+calls = mr_reads = 0
 if COUNTER:
     with open(COUNTER, "a") as fh:
         fh.write(sub + "\n")
     with open(COUNTER) as fh:
-        calls = sum(1 for line in fh if line.strip() == "call")
+        counted = [line.strip() for line in fh]
+    calls, mr_reads = counted.count("call"), counted.count("mr")
 
 DELAY = os.environ.get("FAKE_GLAB_DELAY")
 if DELAY:
@@ -111,6 +135,44 @@ if EXPECT_CWD and os.path.realpath(os.getcwd()) != os.path.realpath(EXPECT_CWD):
 LOCK = os.environ.get("FAKE_GLAB_CHMOD000_ON_CALL")
 if LOCK and sub == "call":
     os.chmod(LOCK, 0)
+
+if sub == "mr":
+    statuses = os.environ.get("FAKE_GLAB_MR_PIPELINE", "").split(",")
+    if statuses == [""]:
+        sys.stderr.write("fake_glab: merge request read, but FAKE_GLAB_MR_PIPELINE is unset\n")
+        sys.exit(64)
+    if len(statuses) > 1 and not COUNTER:
+        sys.stderr.write("fake_glab: a FAKE_GLAB_MR_PIPELINE sequence needs FAKE_GLAB_COUNTER\n")
+        sys.exit(66)
+    iid = "7"
+    status = statuses[min(max(mr_reads, 1), len(statuses)) - 1]
+    if status == "dead":
+        sys.stderr.write("fake_glab: simulated forge failure\n")
+        sys.exit(1)
+    if argv[1] != MR_ENDPOINT + iid:
+        print('{"message":"404 Not Found"}')
+        sys.stderr.write("glab: 404 Not Found (HTTP 404)\n")
+        sys.exit(1)
+    if status in ("nosha", "garbage"):
+        print('{"iid": 7, "description": "LONG MERGE REQUEST BODY"}' if status == "nosha" else "<html>")
+        sys.exit(0)
+    head = os.environ.get("FAKE_GLAB_HEAD_SHA", "")
+    mr_sha = pipeline_sha = head
+    source, ref = "merge_request_event", "refs/merge-requests/{}/head".format(iid)
+    if status == "moved":
+        status, mr_sha, pipeline_sha = "running", "2" * 40, "2" * 40
+    elif status.startswith("ahead:"):
+        status, mr_sha = status[len("ahead:"):], "2" * 40
+    elif status == "elsewhere":
+        status, pipeline_sha = "success", "1" * 40
+    elif status.startswith("push:"):
+        status, source, ref = status[len("push:"):], "push", BRANCH
+    if status != "none" and status not in STATUS_MODES:
+        sys.stderr.write("fake_glab: unknown FAKE_GLAB_MR_PIPELINE entry {!r}\n".format(status))
+        sys.exit(65)
+    pipeline = None if status == "none" else {"id": 456, "sha": pipeline_sha, "status": status, "ref": ref, "source": source}
+    print(json.dumps({"iid": int(iid), "sha": mr_sha, "source_branch": BRANCH, "head_pipeline": pipeline}))
+    sys.exit(0)
 
 if sub == "api":
     endpoint = argv[1]

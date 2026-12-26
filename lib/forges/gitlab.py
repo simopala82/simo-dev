@@ -90,7 +90,7 @@ def url_state(data: dict) -> tuple:
 
 
 def pipeline_argv(repo: str, branch: str, number: str) -> list[str]:
-    return ["pipeline_poll_gitlab.py", repo, branch]
+    return ["pipeline_poll_gitlab.py", repo, branch, number]
 
 
 def comments_argv(slug: str, number: str, host: str) -> list[str]:

@@ -30,6 +30,16 @@ claude plugin update simo-dev@simo-dev-marketplace
 
 Releases and their notes: [GitHub Releases](https://github.com/simopala82/simo-dev/releases).
 
+### Optional: the status strip
+
+[`simo-dev-status`](https://github.com/simopala82/simo-dev/tree/master/simo-dev-status) is a second plugin
+in the same marketplace: a strip above the prompt with the task's worktree, ticket, merge requests and flow
+step. simo-dev works the same without it.
+
+```
+/plugin install simo-dev-status@simo-dev-marketplace
+```
+
 ### Or ask Claude Code to do it
 
 Open a session (in any repo) and ask Claude Code to install this plugin from
